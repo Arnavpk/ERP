@@ -1,0 +1,10 @@
+{
+  "name": "@oms/shared",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pure helpers shared by the backend and the frontend: permission registry, access rules, dates, formatting, constants, navigation.",
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  }
+}

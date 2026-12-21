@@ -1,0 +1,43 @@
+{
+  "name": "@oms/backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Express API for the Office Management System. Owns the database (Prisma + PostgreSQL), authentication and every business rule.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "postinstall": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "prisma db seed",
+    "db:studio": "prisma studio",
+    "admin:reset-password": "node scripts/reset-admin-password.mjs",
+    "db:check": "node scripts/check-db.mjs",
+    "db:sync-permissions": "node scripts/sync-permissions.mjs",
+    "db:backfill-legacy": "node scripts/backfill-legacy.mjs",
+    "test": "node --test --test-concurrency=1 \"tests/*.test.mjs\""
+  },
+  "dependencies": {
+    "@oms/shared": "1.0.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^18.0.10",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0",
+    "jose": "^6.3.1",
+    "multer": "^2.5.0",
+    "nodemailer": "^7.0.13",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "prisma": "^7.10.1"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}

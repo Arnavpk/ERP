@@ -1,0 +1,9 @@
+import "dotenv/config";
+import { createApp } from "./app.js";
+
+const port = Number(process.env.PORT || 4000);
+const host = process.env.HOST || "0.0.0.0";
+
+createApp().listen(port, host, () => {
+  console.log(`OMS backend listening on http://${host === "0.0.0.0" ? "localhost" : host}:${port}`);
+});
