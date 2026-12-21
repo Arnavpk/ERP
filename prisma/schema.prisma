@@ -1,0 +1,917 @@
+// Office Management System — database schema (PostgreSQL)
+//
+// Organization:  Brand → Location → Office. Every office-specific record carries `officeId`
+//                (brand and location are derived through the office).
+// Access:        every user has a fixed system role (SUPER_ADMIN / ADMIN / USER). Admins manage
+//                exactly one office (AdminAssignment). Users get permissions from custom roles
+//                that their office's Admin creates (CustomRole → RolePermission → Permission).
+// History:       usage, stock movements, assignments, bookings, approvals and audit entries are
+//                never deleted — items, assets, rooms, roles and users are deactivated instead.
+//
+// Constraints the database enforces on its own (not only the app):
+//   • one active Admin per office, one active office per Admin   (partial unique indexes)
+//   • no two APPROVED bookings overlap in the same meeting room   (exclusion constraint, raw SQL
+//     in migration 20261218090000_org_rbac_foundation — Prisma can't express it in this file)
+//   • one active SMTP / WhatsApp config per brand + location      (partial unique indexes)
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────────── Organization ───────────────────────────────
+
+model Brand {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique @db.VarChar(100)
+  code        String   @unique @db.VarChar(20)
+  description String?  @db.VarChar(255)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  locations       Location[]
+  smtpConfigs     SmtpConfiguration[]
+  whatsappConfigs WhatsAppConfiguration[]
+
+  @@index([isActive])
+}
+
+model Location {
+  id        Int      @id @default(autoincrement())
+  brandId   Int
+  name      String   @db.VarChar(100)
+  city      String?  @db.VarChar(100)
+  state     String?  @db.VarChar(100)
+  country   String?  @db.VarChar(100)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  brand     Brand    @relation(fields: [brandId], references: [id])
+
+  offices         Office[]
+  smtpConfigs     SmtpConfiguration[]
+  whatsappConfigs WhatsAppConfiguration[]
+
+  @@unique([brandId, name])
+  @@index([brandId, isActive])
+}
+
+model Office {
+  id         Int       @id @default(autoincrement())
+  // Nullable only until legacy offices are mapped to a location (scripts/backfill-legacy.mjs);
+  // the app requires it for every new office.
+  locationId Int?
+  name       String    @db.VarChar(100)
+  city       String?   @db.VarChar(100)
+  address    String?   @db.VarChar(255)
+  isActive   Boolean   @default(true) // inactive office: its users cannot sign in
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  location   Location? @relation(fields: [locationId], references: [id], onDelete: Restrict)
+
+  users                 User[]
+  adminAssignments      AdminAssignment[]
+  customRoles           CustomRole[]
+  inventoryCategories   InventoryCategory[]
+  inventoryItems        InventoryItem[]
+  inventoryTransactions InventoryTransaction[]
+  inventoryRequests     InventoryRequest[]
+  inventoryImportLogs   InventoryImportLog[]
+  assetCategories       AssetCategory[]
+  assets                Asset[]
+  meetingRooms          MeetingRoom[]
+  amenities             Amenity[]
+  meetingRoomBookings   MeetingRoomBooking[]
+  cars                  Car[]
+  carRequests           CarRequest[]
+  auditLogs             AuditLog[]
+  notificationLogs      NotificationLog[]
+
+  @@unique([locationId, name])
+  @@index([locationId, isActive])
+}
+
+// One active Admin per office and one active office per Admin. Ended assignments are kept as history.
+model AdminAssignment {
+  id           Int       @id @default(autoincrement())
+  officeId     Int
+  userId       Int
+  assignedById Int?
+  isActive     Boolean   @default(true)
+  assignedAt   DateTime  @default(now())
+  endedAt      DateTime?
+  endedById    Int?
+  note         String?   @db.VarChar(255)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  office       Office    @relation(fields: [officeId], references: [id])
+  user         User      @relation("AdminAssignmentUser", fields: [userId], references: [id])
+  assignedBy   User?     @relation("AdminAssignmentAssignedBy", fields: [assignedById], references: [id])
+  endedBy      User?     @relation("AdminAssignmentEndedBy", fields: [endedById], references: [id])
+
+  @@unique([officeId], map: "AdminAssignment_one_active_per_office", where: raw("\"isActive\" = true"))
+  @@unique([userId], map: "AdminAssignment_one_active_per_user", where: raw("\"isActive\" = true"))
+  @@index([officeId, isActive])
+  @@index([userId, isActive])
+}
+
+// ─────────────────────────────── Users & access ───────────────────────────────
+
+enum SystemRole {
+  SUPER_ADMIN // whole application; has no office
+  ADMIN // one office (see AdminAssignment)
+  USER // office member; permissions come from custom roles
+}
+
+model User {
+  id             Int        @id @default(autoincrement())
+  // Null only for SUPER_ADMIN. Admins and users can never change it themselves.
+  officeId       Int?
+  name           String     @db.VarChar(100)
+  email          String     @unique @db.VarChar(191)
+  passwordHash   String     @db.VarChar(255)
+  systemRole     SystemRole @default(USER)
+  department     String?    @db.VarChar(100) // moves to UserProfile in Phase 7
+  phone          String?    @db.VarChar(20) // moves to UserProfile in Phase 7
+  isActive       Boolean    @default(true)
+  // Incremented on password reset / deactivation / role change to sign the user out everywhere.
+  sessionVersion Int        @default(0)
+  lastLoginAt    DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  office         Office?    @relation(fields: [officeId], references: [id], onDelete: Restrict)
+
+  profile                UserProfile?
+  customRoles            UserCustomRole[]         @relation("UserRoles")
+  customRolesAssigned    UserCustomRole[]         @relation("UserRolesAssignedBy")
+  customRolesCreated     CustomRole[]
+  adminAssignments       AdminAssignment[]        @relation("AdminAssignmentUser")
+  adminAssignmentsMade   AdminAssignment[]        @relation("AdminAssignmentAssignedBy")
+  adminAssignmentsEnded  AdminAssignment[]        @relation("AdminAssignmentEndedBy")
+  inventoryTransactions  InventoryTransaction[]
+  inventoryRequests      InventoryRequest[]       @relation("InventoryRequester")
+  inventoryReviews       InventoryRequest[]       @relation("InventoryReviewer")
+  inventoryImportLogs    InventoryImportLog[]
+  assetAssignments       AssetAssignment[]        @relation("AssignedTo")
+  assignmentsMade        AssetAssignment[]        @relation("AssignedBy")
+  assetEvents            AssetEvent[]
+  bookings               MeetingRoomBooking[]     @relation("Requester")
+  bookingsReviewed       MeetingRoomBooking[]     @relation("Reviewer")
+  bookingApprovals       MeetingBookingApproval[]
+  notifications          Notification[]
+  auditLogs              AuditLog[]
+  carRequests            CarRequest[]             @relation("CarRequester")
+  carRequestsAssigned    CarRequest[]             @relation("CarAssigner")
+  smtpConfigsUpdated     SmtpConfiguration[]
+  whatsappConfigsUpdated WhatsAppConfiguration[]
+  notificationLogs       NotificationLog[]        @relation("NotificationRecipient")
+  notificationsSent      NotificationLog[]        @relation("NotificationTriggeredBy")
+
+  @@index([officeId, systemRole, isActive])
+}
+
+model UserProfile {
+  id                    Int       @id @default(autoincrement())
+  userId                Int       @unique
+  employeeCode          String?   @db.VarChar(50)
+  designation           String?   @db.VarChar(100)
+  department            String?   @db.VarChar(100)
+  phone                 String?   @db.VarChar(20)
+  alternatePhone        String?   @db.VarChar(20)
+  emergencyContactName  String?   @db.VarChar(100)
+  emergencyContactPhone String?   @db.VarChar(20)
+  address               String?   @db.VarChar(255)
+  dateOfJoining         DateTime? @db.Date
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  user                  User      @relation(fields: [userId], references: [id])
+}
+
+// Catalogue of every module.action pair. Rows are synced from src/lib/permissions.mjs
+// (`npm run db:sync-permissions`, also run by the seed). Retired permissions are deactivated, not deleted.
+model Permission {
+  id          Int      @id @default(autoincrement())
+  key         String   @unique @db.VarChar(100) // e.g. "inventory.issue"
+  module      String   @db.VarChar(50)
+  action      String   @db.VarChar(50)
+  label       String   @db.VarChar(100)
+  description String?  @db.VarChar(255)
+  sortOrder   Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  roles RolePermission[]
+
+  @@unique([module, action])
+}
+
+// Roles an office Admin creates for their own office (Driver, Office Boy, IT Support …).
+model CustomRole {
+  id          Int      @id @default(autoincrement())
+  officeId    Int
+  name        String   @db.VarChar(100)
+  description String?  @db.VarChar(255)
+  isActive    Boolean  @default(true)
+  createdById Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  office      Office   @relation(fields: [officeId], references: [id])
+  createdBy   User?    @relation(fields: [createdById], references: [id])
+
+  permissions         RolePermission[]
+  users               UserCustomRole[]
+  inventoryCategories RoleInventoryCategory[]
+  assetCategories     RoleAssetCategory[]
+
+  @@unique([officeId, name])
+  @@index([officeId, isActive])
+}
+
+model RolePermission {
+  roleId       Int
+  permissionId Int
+  createdAt    DateTime   @default(now())
+  role         CustomRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id])
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+}
+
+// A user can hold several roles; their permissions are the union.
+model UserCustomRole {
+  userId       Int
+  roleId       Int
+  assignedById Int?
+  createdAt    DateTime   @default(now())
+  user         User       @relation("UserRoles", fields: [userId], references: [id])
+  role         CustomRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  assignedBy   User?      @relation("UserRolesAssignedBy", fields: [assignedById], references: [id])
+
+  @@id([userId, roleId])
+  @@index([roleId])
+}
+
+// Optional category limits on a role's inventory permissions (no rows = every category).
+model RoleInventoryCategory {
+  roleId     Int
+  categoryId Int
+  createdAt  DateTime          @default(now())
+  role       CustomRole        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  category   InventoryCategory @relation(fields: [categoryId], references: [id])
+
+  @@id([roleId, categoryId])
+}
+
+// Optional category limits on a role's asset permissions (e.g. IT Support → Laptop, Desktop).
+model RoleAssetCategory {
+  roleId     Int
+  categoryId Int
+  createdAt  DateTime      @default(now())
+  role       CustomRole    @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  category   AssetCategory @relation(fields: [categoryId], references: [id])
+
+  @@id([roleId, categoryId])
+}
+
+// ─────────────────────────────── Inventory ───────────────────────────────
+
+model InventoryCategory {
+  id          Int      @id @default(autoincrement())
+  officeId    Int
+  name        String   @db.VarChar(100)
+  code        String   @db.VarChar(20)
+  description String?  @db.VarChar(255)
+  sortOrder   Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  office      Office   @relation(fields: [officeId], references: [id])
+
+  items      InventoryItem[]
+  roleAccess RoleInventoryCategory[]
+
+  @@unique([officeId, name])
+  @@unique([officeId, code])
+  @@index([officeId, isActive])
+}
+
+model InventoryItem {
+  id            Int                    @id @default(autoincrement())
+  officeId      Int
+  // Stable code used to match rows on Excel import. Unique within an office.
+  itemCode      String?                @db.VarChar(50)
+  name          String                 @db.VarChar(150)
+  categoryId    Int
+  description   String?                @db.VarChar(500)
+  unit          String                 @db.VarChar(30)
+  quantity      Decimal                @default(0) @db.Decimal(12, 2) // available stock
+  minStockLevel Decimal                @default(0) @db.Decimal(12, 2)
+  location      String?                @db.VarChar(150)
+  isActive      Boolean                @default(true)
+  createdAt     DateTime               @default(now()) // "Date Added"
+  updatedAt     DateTime               @updatedAt
+  office        Office                 @relation(fields: [officeId], references: [id])
+  category      InventoryCategory      @relation(fields: [categoryId], references: [id])
+  transactions  InventoryTransaction[]
+  requestItems  InventoryRequestItem[]
+
+  @@unique([officeId, itemCode])
+  @@index([officeId, categoryId, isActive])
+  @@index([officeId, name])
+}
+
+enum InventoryTransactionType {
+  STOCK_IN // stock added (includes opening stock)
+  STOCK_OUT // stock deducted (damaged, expired, correction)
+  USAGE // legacy: consumption recorded by the employee
+  ISSUE // issued against a request
+  RETURN // returned against an issued request line
+  ADJUSTMENT // quantity corrected (Excel import or stock count)
+}
+
+model InventoryTransaction {
+  id            Int                      @id @default(autoincrement())
+  officeId      Int
+  itemId        Int
+  userId        Int // who performed it
+  type          InventoryTransactionType
+  quantity      Decimal                  @db.Decimal(12, 2) // always positive
+  balanceAfter  Decimal                  @db.Decimal(12, 2)
+  note          String?                  @db.VarChar(255)
+  requestItemId Int?
+  importLogId   Int?
+  createdAt     DateTime                 @default(now())
+  office        Office                   @relation(fields: [officeId], references: [id])
+  item          InventoryItem            @relation(fields: [itemId], references: [id])
+  user          User                     @relation(fields: [userId], references: [id])
+  requestItem   InventoryRequestItem?    @relation(fields: [requestItemId], references: [id])
+  importLog     InventoryImportLog?      @relation(fields: [importLogId], references: [id])
+
+  @@index([itemId, createdAt])
+  @@index([userId, createdAt])
+  @@index([officeId, type, createdAt])
+  @@index([requestItemId])
+}
+
+enum InventoryRequestStatus {
+  PENDING
+  APPROVED
+  PARTIALLY_ISSUED
+  ISSUED
+  REJECTED
+  CANCELLED
+}
+
+model InventoryRequest {
+  id              Int                    @id @default(autoincrement())
+  officeId        Int
+  requesterId     Int
+  status          InventoryRequestStatus @default(PENDING)
+  purpose         String?                @db.VarChar(255)
+  reviewedById    Int?
+  reviewedAt      DateTime?
+  rejectionReason String?                @db.VarChar(255)
+  cancelledAt     DateTime?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  office          Office                 @relation(fields: [officeId], references: [id])
+  requester       User                   @relation("InventoryRequester", fields: [requesterId], references: [id])
+  reviewedBy      User?                  @relation("InventoryReviewer", fields: [reviewedById], references: [id])
+  items           InventoryRequestItem[]
+
+  @@index([officeId, status, createdAt])
+  @@index([requesterId, createdAt])
+}
+
+model InventoryRequestItem {
+  id                Int                    @id @default(autoincrement())
+  requestId         Int
+  itemId            Int
+  quantityRequested Decimal                @db.Decimal(12, 2)
+  quantityApproved  Decimal?               @db.Decimal(12, 2)
+  quantityIssued    Decimal                @default(0) @db.Decimal(12, 2)
+  quantityReturned  Decimal                @default(0) @db.Decimal(12, 2)
+  note              String?                @db.VarChar(255)
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  request           InventoryRequest       @relation(fields: [requestId], references: [id])
+  item              InventoryItem          @relation(fields: [itemId], references: [id])
+  transactions      InventoryTransaction[]
+
+  @@unique([requestId, itemId])
+  @@index([itemId])
+}
+
+enum ImportDirection {
+  IMPORT
+  EXPORT
+}
+
+enum ImportStatus {
+  COMPLETED // every row applied (or exported)
+  PARTIAL // some rows failed validation
+  FAILED // nothing applied
+}
+
+model InventoryImportLog {
+  id           Int                    @id @default(autoincrement())
+  officeId     Int
+  userId       Int
+  direction    ImportDirection
+  fileName     String                 @db.VarChar(255)
+  status       ImportStatus
+  totalRows    Int                    @default(0)
+  createdCount Int                    @default(0)
+  updatedCount Int                    @default(0)
+  skippedCount Int                    @default(0)
+  failedCount  Int                    @default(0)
+  errors       Json? // [{ row, field, message }]
+  createdAt    DateTime               @default(now())
+  office       Office                 @relation(fields: [officeId], references: [id])
+  user         User                   @relation(fields: [userId], references: [id])
+  transactions InventoryTransaction[]
+
+  @@index([officeId, createdAt])
+}
+
+// ─────────────────────────────── Assets ───────────────────────────────
+
+enum AssetGroup {
+  GENERAL // Furniture and general assets
+  IT
+}
+
+model AssetCategory {
+  id         Int        @id @default(autoincrement())
+  officeId   Int
+  name       String     @db.VarChar(100)
+  group      AssetGroup
+  // false for fixed furniture & lights: tracked by physical location, never assigned to a person
+  assignable Boolean    @default(true)
+  sortOrder  Int        @default(0)
+  isActive   Boolean    @default(true)
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  office     Office     @relation(fields: [officeId], references: [id])
+
+  assets     Asset[]
+  roleAccess RoleAssetCategory[]
+
+  @@unique([officeId, name])
+  @@index([officeId, isActive])
+}
+
+enum AssetCondition {
+  GOOD
+  DAMAGED
+  UNDER_MAINTENANCE
+}
+
+enum AssetStatus {
+  AVAILABLE
+  ASSIGNED
+  UNDER_MAINTENANCE
+  RETIRED
+}
+
+model Asset {
+  id           Int               @id @default(autoincrement())
+  officeId     Int
+  name         String            @db.VarChar(150)
+  categoryId   Int
+  assetTag     String            @db.VarChar(50) // Asset code — unique within an office
+  brandModel   String?           @db.VarChar(150)
+  serialNumber String?           @db.VarChar(100)
+  purchaseDate DateTime?         @db.Date
+  location     String?           @db.VarChar(150)
+  condition    AssetCondition    @default(GOOD)
+  status       AssetStatus       @default(AVAILABLE)
+  remarks      String?           @db.Text
+  isActive     Boolean           @default(true)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  office       Office            @relation(fields: [officeId], references: [id])
+  category     AssetCategory     @relation(fields: [categoryId], references: [id])
+  assignments  AssetAssignment[]
+  events       AssetEvent[]
+
+  @@unique([officeId, assetTag])
+  @@index([officeId, categoryId, isActive])
+  @@index([officeId, status, isActive])
+}
+
+model AssetAssignment {
+  id                    Int              @id @default(autoincrement())
+  assetId               Int
+  userId                Int
+  assignedById          Int
+  assignedAt            DateTime         @db.Date
+  expectedReturnDate    DateTime?        @db.Date
+  returnedAt            DateTime?        @db.Date
+  conditionAtAssignment AssetCondition
+  conditionAtReturn     AssetCondition?
+  notes                 String?          @db.VarChar(500)
+  returnNotes           String?          @db.VarChar(500)
+  // Set when this assignment was created by transferring the asset from another employee.
+  transferredFromId     Int?             @unique
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+  asset                 Asset            @relation(fields: [assetId], references: [id])
+  user                  User             @relation("AssignedTo", fields: [userId], references: [id])
+  assignedBy            User             @relation("AssignedBy", fields: [assignedById], references: [id])
+  transferredFrom       AssetAssignment? @relation("AssetTransfer", fields: [transferredFromId], references: [id])
+  transferredTo         AssetAssignment? @relation("AssetTransfer")
+
+  // At most one open (not returned) assignment per asset.
+  @@unique([assetId], map: "AssetAssignment_one_open_per_asset", where: raw("\"returnedAt\" IS NULL"))
+  @@index([assetId, returnedAt])
+  @@index([userId, returnedAt])
+}
+
+enum AssetEventType {
+  CREATED
+  UPDATED
+  ASSIGNED
+  RETURNED
+  TRANSFERRED
+  CONDITION_CHANGED
+  STATUS_CHANGED
+  ARCHIVED
+  RESTORED
+}
+
+// Asset history: every change, including maintenance (condition / status changes).
+model AssetEvent {
+  id          Int            @id @default(autoincrement())
+  assetId     Int
+  userId      Int
+  type        AssetEventType
+  fromValue   String?        @db.VarChar(50)
+  toValue     String?        @db.VarChar(50)
+  description String         @db.VarChar(500)
+  createdAt   DateTime       @default(now())
+  asset       Asset          @relation(fields: [assetId], references: [id])
+  user        User           @relation(fields: [userId], references: [id])
+
+  @@index([assetId, createdAt])
+  @@index([type, createdAt])
+}
+
+// ─────────────────────────────── Meeting rooms ───────────────────────────────
+
+model MeetingRoom {
+  id          Int                  @id @default(autoincrement())
+  officeId    Int
+  name        String               @db.VarChar(100)
+  location    String?              @db.VarChar(150) // floor / wing
+  capacity    Int                  @default(10)
+  openMinute  Int                  @default(540) // 09:00, minutes after midnight
+  closeMinute Int                  @default(1140) // 19:00
+  workingDays String               @default("1,2,3,4,5,6") @db.VarChar(20) // 0 = Sunday … 6 = Saturday
+  isActive    Boolean              @default(true) // accepting new requests
+  notice      String?              @db.VarChar(255) // message shown to employees
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+  office      Office               @relation(fields: [officeId], references: [id])
+  amenities   MeetingRoomAmenity[]
+  bookings    MeetingRoomBooking[]
+
+  @@unique([officeId, name])
+  @@index([officeId, isActive, capacity])
+}
+
+// Facilities an office's rooms can have (Live screen, Whiteboard, Projector, anything the Admin adds).
+model Amenity {
+  id        Int                  @id @default(autoincrement())
+  officeId  Int
+  name      String               @db.VarChar(100)
+  sortOrder Int                  @default(0)
+  isActive  Boolean              @default(true)
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+  office    Office               @relation(fields: [officeId], references: [id])
+  rooms     MeetingRoomAmenity[]
+  bookings  BookingAmenity[]
+
+  @@unique([officeId, name])
+}
+
+model MeetingRoomAmenity {
+  roomId    Int
+  amenityId Int
+  createdAt DateTime    @default(now())
+  room      MeetingRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  amenity   Amenity     @relation(fields: [amenityId], references: [id])
+
+  @@id([roomId, amenityId])
+  @@index([amenityId])
+}
+
+enum BookingType {
+  MEETING
+  BLOCKED // admin blocked the room (maintenance, leadership use, …)
+}
+
+enum BookingStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model MeetingRoomBooking {
+  id                 Int                      @id @default(autoincrement())
+  officeId           Int
+  roomId             Int
+  userId             Int
+  type               BookingType              @default(MEETING)
+  title              String                   @db.VarChar(150)
+  notes              String?                  @db.VarChar(500)
+  attendees          Int                      @default(1)
+  date               DateTime                 @db.Date
+  startMinute        Int
+  endMinute          Int
+  status             BookingStatus            @default(PENDING)
+  rejectionReason    String?                  @db.VarChar(255)
+  cancellationReason String?                  @db.VarChar(255)
+  reviewedById       Int?
+  reviewedAt         DateTime?
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  office             Office                   @relation(fields: [officeId], references: [id])
+  room               MeetingRoom              @relation(fields: [roomId], references: [id])
+  user               User                     @relation("Requester", fields: [userId], references: [id])
+  reviewedBy         User?                    @relation("Reviewer", fields: [reviewedById], references: [id])
+  requestedAmenities BookingAmenity[]
+  approvals          MeetingBookingApproval[]
+
+  @@index([roomId, date, status])
+  @@index([userId, createdAt])
+  @@index([officeId, status, date])
+}
+
+model BookingAmenity {
+  bookingId Int
+  amenityId Int
+  booking   MeetingRoomBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  amenity   Amenity            @relation(fields: [amenityId], references: [id])
+
+  @@id([bookingId, amenityId])
+}
+
+enum BookingApprovalAction {
+  APPROVED
+  REJECTED
+  CANCELLED
+  UPDATED
+  WITHDRAWN
+}
+
+// Every decision on a booking: who, when, what and why.
+model MeetingBookingApproval {
+  id        Int                   @id @default(autoincrement())
+  bookingId Int
+  actorId   Int
+  action    BookingApprovalAction
+  note      String?               @db.VarChar(255)
+  createdAt DateTime              @default(now())
+  booking   MeetingRoomBooking    @relation(fields: [bookingId], references: [id])
+  actor     User                  @relation(fields: [actorId], references: [id])
+
+  @@index([bookingId, createdAt])
+}
+
+// ─────────────────────────────── Cars (Travel Booking, Phase 2) ───────────────────────────────
+// Kept with their data; hidden in the app ("Coming soon") until the Travel module is built.
+
+enum CarStatus {
+  ACTIVE
+  UNDER_MAINTENANCE
+  RETIRED
+}
+
+model Car {
+  id                 Int          @id @default(autoincrement())
+  officeId           Int
+  name               String       @db.VarChar(100) // e.g. "Toyota Innova Crysta"
+  registrationNumber String       @db.VarChar(20) // e.g. "MH 12 AB 1234"
+  color              String?      @db.VarChar(30)
+  seats              Int          @default(4) // passenger seats (excluding driver)
+  fuelType           String?      @db.VarChar(20)
+  defaultDriverName  String?      @db.VarChar(100) // pre-filled when assigning
+  defaultDriverPhone String?      @db.VarChar(20)
+  status             CarStatus    @default(ACTIVE)
+  notes              String?      @db.VarChar(500)
+  isActive           Boolean      @default(true)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  office             Office       @relation(fields: [officeId], references: [id])
+  trips              CarRequest[]
+
+  @@unique([officeId, registrationNumber])
+  @@index([officeId, isActive])
+}
+
+enum CarRequestStatus {
+  PENDING
+  ASSIGNED
+  COMPLETED
+  REJECTED
+  CANCELLED
+}
+
+model CarRequest {
+  id                 Int              @id @default(autoincrement())
+  officeId           Int
+  userId             Int
+  carId              Int?
+  purpose            String           @db.VarChar(200)
+  pickupLocation     String           @db.VarChar(200)
+  dropLocation       String           @db.VarChar(200)
+  date               DateTime         @db.Date
+  startMinute        Int // pickup time, minutes after midnight
+  endMinute          Int // expected return / release time
+  passengers         Int              @default(1)
+  notes              String?          @db.VarChar(500)
+  status             CarRequestStatus @default(PENDING)
+  driverName         String?          @db.VarChar(100)
+  driverPhone        String?          @db.VarChar(20)
+  adminNote          String?          @db.VarChar(500) // shown to the employee and in the WhatsApp message
+  rejectionReason    String?          @db.VarChar(255)
+  cancellationReason String?          @db.VarChar(255)
+  assignedById       Int?
+  assignedAt         DateTime?
+  whatsappSentAt     DateTime?
+  completedAt        DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  office             Office           @relation(fields: [officeId], references: [id])
+  user               User             @relation("CarRequester", fields: [userId], references: [id])
+  car                Car?             @relation(fields: [carId], references: [id])
+  assignedBy         User?            @relation("CarAssigner", fields: [assignedById], references: [id])
+
+  @@index([officeId, status, date])
+  @@index([userId, createdAt])
+  @@index([carId, date, status])
+}
+
+// ─────────────────────────────── Communication ───────────────────────────────
+// Super Admin only. One active config per brand (locationId null = every location of the brand)
+// and per brand + location (overrides the brand-wide one). Secrets are AES-256-GCM encrypted
+// with CONFIG_ENCRYPTION_KEY (src/lib/crypto) and never sent to the browser.
+
+model SmtpConfiguration {
+  id              Int               @id @default(autoincrement())
+  brandId         Int
+  locationId      Int?
+  provider        String?           @db.VarChar(50) // label only: mailgun, sendgrid, ses, gmail, custom …
+  host            String            @db.VarChar(255)
+  port            Int
+  username        String            @db.VarChar(255)
+  passwordEnc     String            @db.Text
+  secure          Boolean           @default(false) // true = implicit SSL (465); false = STARTTLS
+  fromEmail       String            @db.VarChar(191)
+  fromName        String?           @db.VarChar(100)
+  replyToEmail    String?           @db.VarChar(191)
+  replyToName     String?           @db.VarChar(100)
+  isActive        Boolean           @default(true)
+  lastTestedAt    DateTime?
+  lastTestOk      Boolean?
+  lastTestMessage String?           @db.VarChar(500)
+  updatedById     Int?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  brand           Brand             @relation(fields: [brandId], references: [id])
+  location        Location?         @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  updatedBy       User?             @relation(fields: [updatedById], references: [id])
+  logs            NotificationLog[]
+
+  @@unique([brandId], map: "SmtpConfiguration_one_active_brand_wide", where: raw("\"isActive\" = true AND \"locationId\" IS NULL"))
+  @@unique([brandId, locationId], map: "SmtpConfiguration_one_active_per_location", where: raw("\"isActive\" = true AND \"locationId\" IS NOT NULL"))
+  @@index([brandId, locationId])
+}
+
+enum WhatsAppAuthType {
+  BEARER // Authorization: Bearer <key>
+  API_KEY_HEADER // <authHeaderName>: <key>
+  BASIC // Authorization: Basic <key>  (key = base64 user:password or the raw pair)
+  QUERY_PARAM // ?<authHeaderName>=<key>
+}
+
+model WhatsAppConfiguration {
+  id                    Int               @id @default(autoincrement())
+  brandId               Int
+  locationId            Int?
+  provider              String            @db.VarChar(50) // meta, chat360, netcore, gupshup, custom …
+  senderId              String?           @db.VarChar(50) // WABA number or approved sender name
+  apiUrl                String            @db.VarChar(500)
+  authType              WhatsAppAuthType  @default(BEARER)
+  authHeaderName        String?           @db.VarChar(100)
+  authKeyEnc            String            @db.Text
+  phoneNumberId         String?           @db.VarChar(50) // Meta Cloud API
+  businessAccountId     String?           @db.VarChar(50) // Meta Cloud API
+  webhookVerifyTokenEnc String?           @db.Text
+  isActive              Boolean           @default(true)
+  lastTestedAt          DateTime?
+  lastTestOk            Boolean?
+  lastTestMessage       String?           @db.VarChar(500)
+  updatedById           Int?
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  brand                 Brand             @relation(fields: [brandId], references: [id])
+  location              Location?         @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  updatedBy             User?             @relation(fields: [updatedById], references: [id])
+  logs                  NotificationLog[]
+
+  @@unique([brandId], map: "WhatsAppConfiguration_one_active_brand_wide", where: raw("\"isActive\" = true AND \"locationId\" IS NULL"))
+  @@unique([brandId, locationId], map: "WhatsAppConfiguration_one_active_per_location", where: raw("\"isActive\" = true AND \"locationId\" IS NOT NULL"))
+  @@index([brandId, locationId])
+}
+
+enum NotificationChannel {
+  EMAIL
+  WHATSAPP
+}
+
+enum NotificationLogStatus {
+  SENT
+  FAILED
+}
+
+// Every email / WhatsApp message the app tries to send (in-app notifications live in Notification).
+model NotificationLog {
+  id                Int                    @id @default(autoincrement())
+  channel           NotificationChannel
+  status            NotificationLogStatus
+  officeId          Int?
+  recipientUserId   Int?
+  recipient         String                 @db.VarChar(191) // email address or phone number
+  subject           String?                @db.VarChar(255)
+  templateKey       String?                @db.VarChar(100) // e.g. "booking.approved", "test"
+  error             String?                @db.VarChar(1000)
+  providerMessageId String?                @db.VarChar(255)
+  smtpConfigId      Int?
+  whatsappConfigId  Int?
+  triggeredById     Int?
+  createdAt         DateTime               @default(now())
+  office            Office?                @relation(fields: [officeId], references: [id])
+  recipientUser     User?                  @relation("NotificationRecipient", fields: [recipientUserId], references: [id])
+  triggeredBy       User?                  @relation("NotificationTriggeredBy", fields: [triggeredById], references: [id])
+  smtpConfig        SmtpConfiguration?     @relation(fields: [smtpConfigId], references: [id])
+  whatsappConfig    WhatsAppConfiguration? @relation(fields: [whatsappConfigId], references: [id])
+
+  @@index([officeId, createdAt])
+  @@index([channel, status, createdAt])
+}
+
+// ─────────────────────────────── In-app notifications & audit ───────────────────────────────
+
+enum NotificationType {
+  SUCCESS
+  INFO
+  WARNING
+  ERROR
+}
+
+model Notification {
+  id        Int              @id @default(autoincrement())
+  userId    Int
+  type      NotificationType @default(INFO)
+  title     String           @db.VarChar(150)
+  message   String           @db.VarChar(500)
+  link      String?          @db.VarChar(255)
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+  user      User             @relation(fields: [userId], references: [id])
+
+  @@index([userId, isRead, createdAt])
+}
+
+// Audit trail of important operations. officeId is null for organization-level actions
+// (brands, locations, admin assignments, communication settings).
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  officeId    Int?
+  userId      Int?
+  action      String   @db.VarChar(50)
+  entityType  String   @db.VarChar(50)
+  entityId    Int?
+  description String   @db.VarChar(500)
+  metadata    Json? // before/after values; never secrets
+  ipAddress   String?  @db.VarChar(64)
+  createdAt   DateTime @default(now())
+  office      Office?  @relation(fields: [officeId], references: [id])
+  user        User?    @relation(fields: [userId], references: [id])
+
+  @@index([officeId, createdAt])
+  @@index([entityType, entityId])
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+}
