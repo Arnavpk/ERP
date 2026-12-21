@@ -1,0 +1,108 @@
+import Link from "next/link";
+import { CalendarPlus, ClipboardList } from "lucide-react";
+import { getView } from "@/lib/api";
+import { dbDateToISO, formatDateOnly, formatDateTime, timeRangeLabel, todayISO } from "@/lib/dates";
+import { BOOKING_STATUS_LABEL } from "@/lib/constants";
+import { PageHeader } from "@/components/common/page-header";
+import { TabLinks } from "@/components/common/tab-links";
+import { EmptyState } from "@/components/common/empty-state";
+import { BookingStatusBadge } from "@/components/common/status-badges";
+import { Pagination } from "@/components/common/pagination";
+import { WithdrawButton } from "@/components/boardroom/withdraw-button";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+
+export const metadata = { title: "My Requests" };
+
+export default async function MyRequestsPage({ searchParams }) {
+  const sp = await searchParams;
+  const { status, page, rows, total, count, all } = await getView("/my-requests", sp);
+  const today = todayISO();
+
+  return (
+    <>
+      <PageHeader
+        title="My meeting room requests"
+        description="Track the status of your booking requests."
+        actions={
+          <Button asChild>
+            <Link href="/boardroom/book">
+              <CalendarPlus /> New request
+            </Link>
+          </Button>
+        }
+      />
+      <TabLinks
+        active={status}
+        tabs={[
+          { value: "", label: "All", href: "/my-requests", count: all },
+          ...["PENDING", "APPROVED", "REJECTED", "CANCELLED"].map((s) => ({ value: s, label: BOOKING_STATUS_LABEL[s], href: `/my-requests?status=${s}`, count: count[s] || 0 })),
+        ]}
+      />
+      <Card>
+        {rows.length === 0 ? (
+          <EmptyState
+            icon={ClipboardList}
+            title="No requests here"
+            action={
+              <Button asChild variant="outline" size="sm">
+                <Link href="/boardroom/book">Book a meeting room</Link>
+              </Button>
+            }
+          />
+        ) : (
+          <>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Date & time</TableHead>
+                  <TableHead>Meeting</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="hidden md:table-cell">Details</TableHead>
+                  <TableHead className="text-right">
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((r) => {
+                  const date = dbDateToISO(r.date);
+                  const upcoming = date >= today;
+                  return (
+                    <TableRow key={r.id} className={!upcoming ? "opacity-70" : undefined}>
+                      <TableCell className="whitespace-nowrap">
+                        <p className="font-medium">{formatDateOnly(date)}</p>
+                        <p className="text-xs text-muted-foreground">{timeRangeLabel(r.startMinute, r.endMinute)}</p>
+                      </TableCell>
+                      <TableCell>
+                        <p className="font-medium">{r.title}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {r.room.name} · {r.attendees} attendees · requested {formatDateTime(r.createdAt)}
+                        </p>
+                      </TableCell>
+                      <TableCell>
+                        <BookingStatusBadge status={r.status} />
+                        {(r.rejectionReason || r.cancellationReason) && (
+                          <p className="mt-1 max-w-[12rem] text-xs text-muted-foreground md:hidden">{r.rejectionReason || r.cancellationReason}</p>
+                        )}
+                      </TableCell>
+                      <TableCell className="hidden max-w-sm text-sm text-muted-foreground md:table-cell">
+                        {r.status === "REJECTED" && (r.rejectionReason ? `Reason: ${r.rejectionReason}` : "No reason given")}
+                        {r.status === "CANCELLED" && (r.cancellationReason || "Cancelled")}
+                        {r.status === "APPROVED" && "Confirmed. The room is reserved for you."}
+                        {r.status === "PENDING" && "Waiting for admin approval."}
+                      </TableCell>
+                      <TableCell className="text-right">{r.status === "PENDING" && <WithdrawButton bookingId={r.id} title={r.title} />}</TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+            <Pagination page={page} total={total} basePath="/my-requests" params={{ status }} />
+          </>
+        )}
+      </Card>
+    </>
+  );
+}

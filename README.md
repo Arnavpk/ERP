@@ -4,7 +4,10 @@ An internal tool for managing **office inventory**, **company assets** and **mee
 
 See **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for how it fits together: organization model, access control, modules, data model and where to add things.
 
-- **Stack:** Next.js 16 (App Router, JavaScript) · Tailwind CSS 4 · shadcn/ui · Lucide · Prisma 7 · PostgreSQL
+- **Stack:** two servers in one npm workspace.
+  - **backend/**: Express 5 API (JavaScript, ESM) · Prisma 7 · PostgreSQL. Owns the database, sessions, permissions and every business rule.
+  - **frontend/**: Next.js 16 (App Router, JavaScript) · Tailwind CSS 4 · shadcn/ui · Lucide. Renders pages from backend data; it has no database access and no secrets.
+  - **shared/**: pure helpers both use (permission registry, access rules, dates, formatting, constants).
 - **Organization:** Brand → Location → Office, all managed in the app (nothing hardcoded). Every office is fully separate: its own Admin, employees, roles, inventory, assets, meeting rooms, reports and notifications.
 - **Access:** a **Super Admin** runs the whole organization (offices, their Admins, org-wide reports, audit logs) and has no office of their own. Each office has exactly **one Admin**, who holds every permission inside that office only. Everyone else gets **custom roles** (Driver, Office Boy, IT Support, …) made by their Admin from a list of permissions, optionally limited to some inventory / asset categories. The sidebar shows only what a person may use, and every page, action and API checks the same permissions on the server.
 - Every permission and every office boundary is enforced on the server, not just hidden in the UI.
@@ -19,11 +22,13 @@ See **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for how it fits together: o
 ## 2. Setup
 
 ```bash
-# 1. Install
+# 1. Install (one install at the repo root covers backend, frontend and shared)
 npm install
 
-# 2. Configure environment
-cp .env.example .env
+# 2. Configure environment: each server has its own .env
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env      # BACKEND_URL=http://localhost:4000 by default
+#    In backend/.env:
 #    DATABASE_URL = postgresql://USERNAME:PASSWORD@ENDPOINT:5432/DATABASE?sslmode=require
 #    (URL-encode special characters in the password: @ → %40, # → %23, / → %2F, : → %3A)
 #    Generate SESSION_SECRET and SETUP_TOKEN with:
@@ -32,15 +37,20 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 # 3. Check the connection (prints the exact reason if it fails)
 npm run db:check
 
-# 4. Create the tables and seed the shared defaults
-npx prisma migrate dev --name init     # creates prisma/migrations — commit it
-# production / CI:  npx prisma migrate deploy
-# no shadow-database rights? use:  npx prisma db push
+# 4. Create the tables and seed the shared defaults (Prisma lives in backend/)
+npm run db:migrate     # = prisma migrate dev in backend/ — commit backend/prisma/migrations
+# production / CI:  npm run db:deploy
+# no shadow-database rights? use:  cd backend && npx prisma db push
 npm run db:seed
 
-# 5. Run
-npm run dev            # http://localhost:3000
+# 5. Run both servers
+npm run dev            # backend on http://localhost:4000, frontend on http://localhost:3000
+# or separately:  npm run dev:backend   /   npm run dev:frontend
 ```
+
+Open the app at **http://localhost:3000**. The browser only ever talks to the frontend; the frontend's
+server calls the backend (passing the session cookie along), and `/api/*` requests from the browser
+(notification bell, Excel and CSV downloads) are proxied to the backend by a rewrite in `frontend/next.config.mjs`.
 
 **Connection poolers (Supabase pooler, Neon pooled endpoint, PgBouncer):** use the pooled URL as `DATABASE_URL` for the app and set `DIRECT_URL` to the direct (non-pooled) URL — migrations use `DIRECT_URL`.
 
@@ -89,10 +99,14 @@ in section 9 of that file — Prisma cannot express them in `schema.prisma`.
 
 ## 2b. Tests
 
+Tests live in `backend/tests/`. Run them from `backend/`:
+
 ```bash
 npm test                              # schema, migration, constraint and permission tests
-                                      # (needs TEST_DATABASE_URL: a Postgres where you may create databases)
-npm run build && npm start            # then, against a DISPOSABLE database:
+                                      # (needs TEST_DATABASE_URL exported: a Postgres where you may create databases)
+# Smoke tests drive the RUNNING frontend over HTTP (default http://localhost:3000) with the backend behind it.
+# From the repo root:  npm run build && npm run start:backend & npm run start:frontend
+# then, from backend/ and against a DISPOSABLE database:
 node tests/smoke.mjs                  # every page as Super Admin / Admin / Employee / a category-limited
                                       # custom role: allowed pages load, others redirect, other offices 404
 node tests/actions-smoke.mjs          # main write actions end to end + refused cross-office and
@@ -105,7 +119,7 @@ node tests/modules-smoke.mjs          # inventory requests + Excel, asset transf
 ## 3. First-time setup (Super Admin)
 
 1. Open **`/setup`**.
-2. Enter the Super Admin's name, email and a strong password, plus the **`SETUP_TOKEN`** from `.env`.
+2. Enter the Super Admin's name, email and a strong password, plus the **`SETUP_TOKEN`** from `backend/.env`.
 
 There is no hardcoded password. The setup page only works while no Super Admin exists, requires the server-side token, and switches itself off afterwards. After that, remove or change `SETUP_TOKEN`.
 
@@ -160,7 +174,7 @@ There is no hardcoded password. The setup page only works while no Super Admin e
 - Assign, return and transfer permissions can be limited to categories, e.g. IT Support for Laptops and Desktops only.
 
 **Meeting rooms**
-- Recommendation: rooms that are active, open then, big enough, have every requested facility and are free; the best is the **smallest sufficient** one, then the one with the fewest facilities nobody asked for. Others are shown as alternatives or with the reason they don't fit (`src/lib/room-recommend.mjs`, unit-tested).
+- Recommendation: rooms that are active, open then, big enough, have every requested facility and are free; the best is the **smallest sufficient** one, then the one with the fewest facilities nobody asked for. Others are shown as alternatives or with the reason they don't fit (`backend/src/lib/room-recommend.mjs`, unit-tested).
 - Requests must be on a working day, within opening hours, in the future (up to 90 days), within capacity, and the room must have the facilities asked for.
 - Several pending requests may compete for a slot. Approving one rejects the overlapping ones automatically.
 - Approvals, blocks and moves lock the room row and run at READ COMMITTED, and a PostgreSQL exclusion constraint makes overlapping approved bookings in one room impossible at the database level.
@@ -179,66 +193,95 @@ There is no hardcoded password. The setup page only works while no Super Admin e
 
 - Passwords are hashed with bcrypt (cost 12). Sessions are signed JWTs in an httpOnly, SameSite=Lax cookie.
 - Each request re-checks the user (and their office) in the database, so deactivation, password resets and role changes take effect immediately.
-- Access rules live in one place: `src/lib/access.mjs` (pure, unit-tested) and `src/lib/auth.js` (session + page guards such as `requirePermission("assets.view")`). Permission keys are listed in `src/lib/permissions.mjs`; a new module adds its keys there and runs `npm run db:sync-permissions`.
-- Every server action goes through `protectedAction(fn, { permission })` (`src/lib/action.js`), which checks the session and permission before running; actions on a specific item or asset also check its category (`assertCan`). Every office query filters by the signed-in user's office. API routes return 401/403.
+- Only the backend can reach the database. The frontend holds no database URL, session secret or encryption key; it forwards the browser's session cookie to the backend, which checks it on every call.
+- Access rules live in one place: `shared/src/access.mjs` (pure, unit-tested) and `backend/src/lib/auth.js` (session + view guards such as `requirePermission("assets.view")`). Permission keys are listed in `shared/src/permissions.mjs`; a new module adds its keys there and runs `npm run db:sync-permissions`. The frontend uses the same `can()` only to decide what to show.
+- Every action goes through `protectedAction(fn, { permission })` (`backend/src/lib/action.js`), which checks the session and permission before running; actions on a specific item or asset also check its category (`assertCan`). Every office query filters by the signed-in user's office. API routes return 401/403. Password hashes are stripped from every JSON response.
 - Employees can only ever read their own usage, assets, requests and notifications (queries are scoped to the session user).
 - All forms are validated with Zod on the server. Login attempts are rate-limited per email and IP.
 - CSV exports neutralise spreadsheet formula injection.
 - SMTP / WhatsApp credentials are encrypted at rest (AES-256-GCM, key in `CONFIG_ENCRYPTION_KEY`, never in the database or the browser) and only the Super Admin can see or change the settings.
 
-**HTTPS note:** in production, session cookies are marked `Secure` and need HTTPS. If you run it on a plain-HTTP office LAN, set `INSECURE_COOKIES="true"` in `.env`, but HTTPS is strongly recommended.
+**HTTPS note:** in production, session cookies are marked `Secure` and need HTTPS. If you run it on a plain-HTTP office LAN, set `INSECURE_COOKIES="true"` in `backend/.env`, but HTTPS is strongly recommended.
 
 ## 7. Project structure
 
 ```
-prisma/
-  schema.prisma          # organization, RBAC, inventory, assets, meeting rooms, communication, travel
-  migrations/            # 20261217… initial, 20261218090000 org/RBAC foundation, 20261218130000 legacy roles
-scripts/                 # check-db, backfill-legacy, sync-permissions, reset-admin-password
-src/
-  proxy.js               # redirects signed-out users to /login
-  actions/               # server actions, one file per module (all go through protectedAction)
-  lib/
-    access.mjs           # pure access rules (unit-tested)      auth.js       # session + page guards
-    permissions.mjs      # permission registry                  navigation.js # sidebar from permissions
-    action.js            # protectedAction, assertCan, friendly DB-constraint errors
-    stock.js inventory-import.mjs inventory-excel.js            # inventory ledger + Excel
-    boardroom.js room-recommend.mjs                             # meeting rooms
-    secrets.mjs communication.js whatsapp-api.mjs               # encrypted credentials, SMTP, WhatsApp
-  app/(app)/             # signed-in pages (see docs/ARCHITECTURE.md for the full map)
-  app/api/               # notifications, reports/export, inventory/export
-  components/            # ui/ (shadcn), common/, layout/, and one folder per module
-tests/                   # node --test unit/DB tests + smoke tests against a running build
+package.json             # npm workspaces: shared, backend, frontend (+ root scripts that delegate)
+scripts/dev.mjs          # npm run dev: starts both servers
+shared/src/              # pure, framework-free helpers used by both sides
+  access.mjs permissions.mjs   # access rules + permission registry
+  dates.js format.js constants.js navigation.js
+  assets.js inventory.js boardroom.js cars.js whatsapp.js   # row → UI shapes, pure rules
+backend/                 # Express API — the only process with database access
+  prisma/                # schema.prisma + migrations
+  scripts/               # check-db, backfill-legacy, sync-permissions, reset-admin-password
+  src/
+    server.js app.js     # entry point (PORT, default 4000) and the Express app
+    routes/
+      auth.js            # GET /api/auth/me, GET /api/auth/status
+      actions.js         # POST /api/actions/:module/:action → services/*
+      views.js views/    # GET /api/views/<page path> → each page's data
+      files.js           # GET /api/notifications, /api/inventory/export, /api/reports/export
+    services/            # the actions, one file per module (all go through protectedAction)
+    lib/                 # prisma, auth (session + guards), action, stock, boardroom, reports, secrets, …
+  tests/                 # node --test unit/DB tests + smoke tests against the running servers
+frontend/                # Next.js — UI only
+  next.config.mjs        # /api/* rewrite to the backend
+  src/
+    proxy.js             # sends visitors without a session cookie to /login
+    lib/api.js           # getView(): server-side calls to the backend with the session cookie
+    lib/run-action.js    # server actions forward to POST /api/actions/... and relay cookies
+    actions/             # thin server-action forwarders (same names the components already import)
+    app/(app)/           # signed-in pages (see docs/ARCHITECTURE.md for the full map)
+    components/          # ui/ (shadcn), common/, layout/, and one folder per module
 docs/ARCHITECTURE.md
 ```
 
-## 8. Deploying to Vercel
+## 8. Deploying
 
-1. The database must be reachable from the internet. If your provider has an IP allow-list, allow `0.0.0.0/0` (Vercel's IPs change) — rely on a strong password + TLS — or use Vercel Static IPs on paid plans.
-2. In Vercel → Project → Settings → Environment Variables set `DATABASE_URL` (with `?sslmode=require`), `SESSION_SECRET`, `SETUP_TOKEN`, `CONFIG_ENCRYPTION_KEY`, `NEXT_PUBLIC_APP_TIMEZONE`, and `DIRECT_URL` if you use a pooler. Redeploy after changing variables.
-3. Test the exact production URL from your machine first:
-   ```bash
-   DATABASE_URL="postgresql://user:pass@endpoint:5432/db?sslmode=require" npm run db:check
-   ```
-4. Create tables on the production DB from your machine: `npx prisma migrate deploy` (or `npx prisma db push`), then `npm run db:seed`.
-5. Set the Vercel function region close to the database (Project → Settings → Functions).
+The two servers deploy separately. Deploy the backend first, then point the frontend at it.
+
+**Backend** (any Node host: a VM, Docker, Render, Railway, Fly.io, AWS ECS …)
+
+1. The database must be reachable from the backend host. Set `DATABASE_URL` (with `?sslmode=require`), `SESSION_SECRET`, `SETUP_TOKEN`, `CONFIG_ENCRYPTION_KEY`, `APP_TIMEZONE`, `PORT`, and `DIRECT_URL` if you use a pooler.
+2. Test the exact production URL first: `DATABASE_URL="postgresql://user:pass@endpoint:5432/db?sslmode=require" npm run db:check`
+3. Create tables: `npm run db:deploy`, then `npm run db:seed`.
+4. Start it with `npm run start:backend` (or `node src/server.js` in `backend/`). `GET /health` answers `{ "ok": true }`.
+5. The backend only needs to be reachable from the frontend's server (a private network is ideal). If the frontend runs on another network, put the backend behind HTTPS and set `TRUST_PROXY` to match your proxy so login rate-limiting sees the real client IP.
+
+**Frontend** (Vercel, or any Node host with `npm run build && npm run start:frontend`)
+
+1. On Vercel, set the project's root directory to `frontend` and set `BACKEND_URL` (the backend's URL), `NEXT_PUBLIC_APP_TIMEZONE` and `NEXT_PUBLIC_DEFAULT_COUNTRY_CODE`. Redeploy after changing variables.
+2. The frontend needs no database access, so nothing about the database has to be opened to Vercel.
 
 ## 9. Configuration
 
+**Backend** (`backend/.env`)
+
 | Variable | Purpose |
 |---|---|
+| `PORT` | Port the API listens on (default `4000`) |
+| `TRUST_PROXY` | Express `trust proxy` setting for X-Forwarded-For (default: loopback and private networks) |
 | `DATABASE_URL` | PostgreSQL connection string (`?sslmode=require` for hosted databases; `?schema=name` for a non-public schema) |
 | `DIRECT_URL` | Optional direct (non-pooled) URL used by Prisma migrations |
 | `SESSION_SECRET` | ≥ 32 random characters, used to sign sessions |
 | `SETUP_TOKEN` | One-time token for `/setup` (≥ 12 characters) |
-| `NEXT_PUBLIC_APP_TIMEZONE` | Time zone for slots and dates (default `Asia/Kolkata`) |
-| `NEXT_PUBLIC_DEFAULT_COUNTRY_CODE` | Added to 10-digit phone numbers for WhatsApp links (default `91`) |
+| `APP_TIMEZONE` | Time zone for slots and dates (default `Asia/Kolkata`); keep equal to the frontend's `NEXT_PUBLIC_APP_TIMEZONE` |
+| `DEFAULT_COUNTRY_CODE` | Added to 10-digit phone numbers for WhatsApp links (default `91`) |
 | `CONFIG_ENCRYPTION_KEY` | 32 random bytes (base64) used to encrypt SMTP passwords and WhatsApp keys. Keep it safe: if it changes, saved credentials must be re-entered |
 | `COMM_ALLOW_LOCAL_HTTP` | Tests only: lets a WhatsApp API URL be `http://localhost`. Never set in production |
 | `INSECURE_COOKIES` | `true` only for plain-HTTP deployments |
 | `DB_SSL` | Force TLS on (`true`) or off (`false`); by default TLS is on for any non-local host |
 | `DB_SSL_CA` | Optional CA certificate (PEM text) for providers that use their own CA |
 | `DB_SSL_REJECT_UNAUTHORIZED` | `true` to verify the server certificate (use with `DB_SSL_CA` or `sslmode=verify-full`) |
-| `DB_POOL_LIMIT` | Connections per server instance (default 5; keep small on Vercel) |
+| `DB_POOL_LIMIT` | Connections per server instance (default 5) |
+
+**Frontend** (`frontend/.env`)
+
+| Variable | Purpose |
+|---|---|
+| `BACKEND_URL` | Where the Next.js server reaches the backend (default `http://localhost:4000`) |
+| `NEXT_PUBLIC_APP_TIMEZONE` | Time zone for dates shown in the browser (default `Asia/Kolkata`) |
+| `NEXT_PUBLIC_DEFAULT_COUNTRY_CODE` | Country code for WhatsApp links built in the browser (default `91`) |
 
 Meeting rooms (capacity, opening hours, working days, facilities, "accepting requests") are set in the app under **Room configuration**. Brands, locations, offices, roles and categories are all managed in the app as well.
