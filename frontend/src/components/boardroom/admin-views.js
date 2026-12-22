@@ -50,7 +50,7 @@ export function MeetingRoomsShell({ user, active, sp, rooms, pendingCount, child
       <PageHeader
         title="Meeting rooms"
         description={`${rooms.filter((r) => r.isActive).length} room(s) accepting requests`}
-        actions={canManage && rooms.length > 0 ? <BlockTimeDialog rooms={rooms.filter((r) => r.isActive)} today={todayISO()} defaultRoomId={roomParam} /> : null}
+        actions={canManage && rooms.length > 0 ? <BlockTimeDialog rooms={rooms.filter((r) => r.isActive)} defaultRoomId={roomParam} /> : null}
       />
       <TabLinks
         active={active}

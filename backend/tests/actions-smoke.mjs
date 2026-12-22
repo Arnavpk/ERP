@@ -90,6 +90,10 @@ try {
   check("admin approves the booking", r.ok, r.error);
   r = await call(adminC, "blockTimeAction", { roomId: room.id, date, startTime: "15:30", endTime: "16:30", title: "Overlap block" });
   check("admin cannot block a slot that overlaps an approved booking", !r.ok || (await prisma.meetingRoomBooking.count({ where: { title: "Overlap block", status: "APPROVED" } })) === 0, JSON.stringify(r));
+  r = await call(adminC, "blockTimeAction", { roomId: room.id, date, startTime: "16:00", endTime: "16:30", title: `Block ${stamp}` });
+  check("admin blocks a free slot", r.ok, r.error);
+  const block = await prisma.meetingRoomBooking.findFirst({ where: { title: `Block ${stamp}` } });
+  check("block stored as an approved BLOCKED booking", block?.type === "BLOCKED" && block?.status === "APPROVED");
 
   // ── Inventory: create item → stock in → employee usage ──
   const cat = await prisma.inventoryCategory.findFirst({ where: { officeId } });

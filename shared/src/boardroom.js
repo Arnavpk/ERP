@@ -1,5 +1,6 @@
 // Pure meeting-room helpers shared by the backend and the frontend.
-import { dbDateToISO, formatDateOnly, minutesToHHMM, nowMinutes, timeRangeLabel, todayISO } from "./dates.js";
+import { addDaysISO, dbDateToISO, formatDateOnly, minutesToHHMM, nowMinutes, timeRangeLabel, todayISO } from "./dates.js";
+import { SLOT_MINUTES } from "./constants.js";
 
 export const MAX_DAYS_AHEAD = 90;
 
@@ -30,8 +31,21 @@ export function bookingLabel(b) {
 }
 
 /** True when the slot has already started (or ended) in the office time zone. */
-export function isPastSlot(dateISO, startMinute) {
-  const today = todayISO();
+export function isPastSlot(dateISO, startMinute, now = new Date()) {
+  const today = todayISO(now);
   if (dateISO < today) return true;
-  return dateISO === today && startMinute <= nowMinutes();
+  return dateISO === today && startMinute <= nowMinutes(now);
+}
+
+/** Start times (minutes) still ahead of us on this date, from opening to the last slot before closing. */
+export function upcomingStartTimes(room, dateISO, now = new Date()) {
+  const out = [];
+  for (let m = room.openMinute; m < room.closeMinute; m += SLOT_MINUTES) if (!isPastSlot(dateISO, m, now)) out.push(m);
+  return out;
+}
+
+/** Today while the room still has a start time left, otherwise tomorrow. */
+export function defaultBlockDate(room, now = new Date()) {
+  const today = todayISO(now);
+  return upcomingStartTimes(room, today, now).length ? today : addDaysISO(today, 1);
 }
