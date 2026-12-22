@@ -259,7 +259,7 @@ export const blockTimeAction = protectedAction(async (admin, formData) => {
         userId: admin.id,
         type: "BLOCKED",
         title: data.title,
-        attendees: 0,
+        attendees: 1, // the database requires at least 1; never shown for blocks
         date: isoToDbDate(data.date),
         startMinute: data.startTime,
         endMinute: data.endTime,
