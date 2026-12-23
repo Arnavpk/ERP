@@ -7,6 +7,8 @@ import { roleShape } from "../lib/roles.js";
 import { employeeSchema, newEmployeeSchema, profileSchema, resetPasswordSchema } from "../lib/validation.js";
 import { isoToDbDate } from "@oms/shared/dates.js";
 import { logActivity, notify } from "../lib/notify.js";
+import { configForOffice, sendEmail } from "../lib/communication.js";
+import { buildLoginEmail } from "../lib/login-email.mjs";
 
 const idSchema = z.coerce.number().int().positive();
 
@@ -62,6 +64,25 @@ async function resolveRoles(actor, roleIds) {
   return roles;
 }
 
+/**
+ * Emails a new employee their login details through their location's own SMTP account.
+ * The account already exists by now, so a problem here is reported, never thrown.
+ * Returns "SENT", "NO_SMTP" or "FAILED".
+ */
+async function emailLoginDetails(actor, user, password) {
+  try {
+    const cfg = await configForOffice("smtp", actor.officeId, { locationOnly: true });
+    if (!cfg) return "NO_SMTP";
+    const office = await prisma.office.findUnique({ where: { id: actor.officeId }, select: { name: true } });
+    const mail = buildLoginEmail({ name: user.name, email: user.email, password, officeName: office.name, appUrl: process.env.APP_URL });
+    const result = await sendEmail(cfg, { ...mail, to: user.email, officeId: actor.officeId, recipientUserId: user.id, triggeredById: actor.id, templateKey: "employee-login" });
+    return result.ok ? "SENT" : "FAILED";
+  } catch (e) {
+    console.error("[login email]", e);
+    return "FAILED";
+  }
+}
+
 export const createEmployeeAction = protectedAction(async (actor, formData) => {
   const data = parse(newEmployeeSchema, formData);
   const profile = readProfile(formData);
@@ -97,7 +118,13 @@ export const createEmployeeAction = protectedAction(async (actor, formData) => {
     });
     return created;
   });
-  return { message: `${user.name} added. Share their email and password with them.` };
+  const shareYourself = "Share their email and password with them.";
+  if (formData.get("sendLoginEmail") !== "1") return { message: `${user.name} added. ${shareYourself}` };
+  // Outside the transaction: a slow or failing mail server must not undo the new account.
+  const sent = await emailLoginDetails(actor, user, password);
+  if (sent === "SENT") return { message: `${user.name} added. Login details emailed to ${user.email}.` };
+  if (sent === "NO_SMTP") return { warning: `${user.name} added, but no email was sent: this location has no SMTP account. ${shareYourself}` };
+  return { warning: `${user.name} added, but the login email could not be sent. ${shareYourself} The Super Admin can see the reason in Communication settings.` };
 }, { permission: "employees.create" });
 
 export const updateEmployeeAction = protectedAction(async (actor, employeeId, formData) => {

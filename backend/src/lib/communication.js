@@ -9,13 +9,18 @@ import { normalizePhone } from "@oms/shared/whatsapp.js";
 
 const TIMEOUT_MS = 15000;
 
-/** The config that applies to an office: its location's own config first, else the brand-wide one. */
-export async function configForOffice(kind, officeId) {
+/**
+ * The config that applies to an office: its location's own config first, else the brand-wide one.
+ * With `locationOnly`, the brand-wide one is never used.
+ */
+export async function configForOffice(kind, officeId, { locationOnly = false } = {}) {
   const office = await prisma.office.findUnique({ where: { id: officeId }, select: { location: { select: { id: true, brandId: true, isActive: true, brand: { select: { isActive: true } } } } } });
   const loc = office?.location;
   if (!loc) return null;
   const model = kind === "smtp" ? prisma.smtpConfiguration : prisma.whatsAppConfiguration;
-  return (await model.findFirst({ where: { brandId: loc.brandId, locationId: loc.id, isActive: true } })) || (await model.findFirst({ where: { brandId: loc.brandId, locationId: null, isActive: true } }));
+  const own = await model.findFirst({ where: { brandId: loc.brandId, locationId: loc.id, isActive: true } });
+  if (own || locationOnly) return own;
+  return model.findFirst({ where: { brandId: loc.brandId, locationId: null, isActive: true } });
 }
 
 function transportFor(cfg) {

@@ -131,7 +131,7 @@ There is no hardcoded password. The setup page only works while no Super Admin e
 
 | Who | Where | What |
 |---|---|---|
-| Admin | Employees | Add employees (name, email, password), give them roles, reset passwords, deactivate leavers |
+| Admin | Employees | Add employees (name, email, password), optionally email them their login details, give them roles, reset passwords, deactivate leavers |
 | Admin | Roles & permissions | Create custom roles (Driver, Office Boy, IT Support, …), tick their permissions by module, optionally limit inventory / asset permissions to some categories; see a roles × permissions overview. Anyone given *Roles → Create and edit* can do the same, but only within their own access |
 | Admin | Inventory items | Add items (code generated per category), Stock In / Stock Out (with reason), archive items, view per-item history |
 | Admin | Inventory categories | Housekeeping, Stationery, Pantry or any other category; roles can be limited to some of them |
@@ -183,7 +183,8 @@ There is no hardcoded password. The setup page only works while no Super Admin e
 **Communication**
 - SMTP and WhatsApp settings belong to a brand, optionally overridden for one location; only one active configuration per brand + location (database constraint).
 - Passwords, keys and webhook tokens are encrypted with AES-256-GCM (`CONFIG_ENCRYPTION_KEY`) before they are stored and are never sent to the browser; forms only show whether a value is set.
-- Every test email / message is logged with its result. In-app notifications work without any of this configured.
+- When adding an employee, a checkbox decides whether their login email and password are emailed to them. It works only when the office's **location has its own active SMTP account** (a brand-wide account is not used); otherwise no email is sent. If sending fails, the employee is still added and the person adding them is told.
+- Every login email and test email / message is logged with its result. In-app notifications work without any of this configured.
 
 **Offices**
 - Every office-owned record has an `officeId`, and every query and action filters by the signed-in user's office. Opening or acting on another office's record (even by editing the URL or replaying a request) returns "not found".
@@ -267,6 +268,7 @@ The two servers deploy separately. Deploy the backend first, then point the fron
 | `SESSION_SECRET` | ≥ 32 random characters, used to sign sessions |
 | `SETUP_TOKEN` | One-time token for `/setup` (≥ 12 characters) |
 | `APP_TIMEZONE` | Time zone for slots and dates (default `Asia/Kolkata`); keep equal to the frontend's `NEXT_PUBLIC_APP_TIMEZONE` |
+| `APP_URL` | Optional public address of the frontend; adds a sign-in link to login emails |
 | `DEFAULT_COUNTRY_CODE` | Added to 10-digit phone numbers for WhatsApp links (default `91`) |
 | `CONFIG_ENCRYPTION_KEY` | 32 random bytes (base64) used to encrypt SMTP passwords and WhatsApp keys. Keep it safe: if it changes, saved credentials must be re-entered |
 | `COMM_ALLOW_LOCAL_HTTP` | Tests only: lets a WhatsApp API URL be `http://localhost`. Never set in production |

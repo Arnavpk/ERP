@@ -326,6 +326,29 @@ try {
       check("Test connection signs in to the SMTP server", r.ok && (await prisma.smtpConfiguration.findUnique({ where: { id: smtpCfg.id } })).lastTestOk === true, r.error);
       r = await call(ownerC, "sendTestEmailAction", smtpCfg.id, "someone@example.test");
       check("a test email is delivered and logged", r.ok && mail.some((m) => m.body.includes("email delivery works")) && (await prisma.notificationLog.count({ where: { smtpConfigId: smtpCfg.id, status: "SENT" } })) >= 1, r.error);
+
+      // Login details for new employees: only when asked, and only through the location's own account.
+      const addEmp = (n, extra) => call(adminC, "createEmployeeAction", { name: `Smoke Mail ${n}`, email: `smoke-mail${n}-${stamp}@example.test`, department: "", phone: "", password: `Welcome${n}pass`, ...extra });
+      const mailed = (n) => mail.filter((m) => m.body.includes(`Welcome${n}pass`) && m.body.includes(`smoke-mail${n}-${stamp}@example.test`)).length;
+      const exists = async (n) => !!(await prisma.user.findUnique({ where: { email: `smoke-mail${n}-${stamp}@example.test` } }));
+      r = await addEmp(1, { sendLoginEmail: "1" });
+      check("a new employee's login details are emailed when asked", r.ok && !r.warning && mailed(1) === 1, JSON.stringify(r));
+      const loginLog = await prisma.notificationLog.findFirst({ where: { templateKey: "employee-login", recipient: `smoke-mail1-${stamp}@example.test` } });
+      check("the login email is logged without the password", loginLog?.status === "SENT" && loginLog.officeId === officeId && !JSON.stringify(loginLog).includes("Welcome1pass"));
+      r = await addEmp(2, {});
+      check("nothing is emailed when the choice is not ticked", r.ok && (await exists(2)) && mailed(2) === 0, JSON.stringify(r));
+      await call(ownerC, "saveSmtpConfigAction", smtpCfg.id, { ...smtpForm, password: "wrong" });
+      r = await addEmp(3, { sendLoginEmail: "1" });
+      check("a failed email still adds the employee and warns", r.ok && /could not be sent/.test(r.warning) && (await exists(3)) && mailed(3) === 0, JSON.stringify(r));
+      await call(ownerC, "setSmtpConfigActiveAction", smtpCfg.id, false);
+      const brandWide = await prisma.smtpConfiguration.findFirst({ where: { brandId, locationId: null, isActive: true } });
+      if (!brandWide) await call(ownerC, "saveSmtpConfigAction", null, { ...smtpForm, locationId: "" });
+      const brandCfg = await prisma.smtpConfiguration.findFirst({ where: { brandId, locationId: null, isActive: true } });
+      r = await addEmp(4, { sendLoginEmail: "1" });
+      check("no email without the location's own account, even with a brand-wide one", !!brandCfg && r.ok && /no SMTP account/.test(r.warning) && (await exists(4)) && mailed(4) === 0, JSON.stringify(r));
+      if (!brandWide && brandCfg) await call(ownerC, "setSmtpConfigActiveAction", brandCfg.id, false);
+      await call(ownerC, "setSmtpConfigActiveAction", smtpCfg.id, true);
+
       await call(ownerC, "saveSmtpConfigAction", smtpCfg.id, { ...smtpForm, password: "wrong" });
       r = await call(ownerC, "testSmtpConfigAction", smtpCfg.id);
       check(`a wrong password is reported (${r.error})`, !r.ok && (await prisma.smtpConfiguration.findUnique({ where: { id: smtpCfg.id } })).lastTestOk === false);
