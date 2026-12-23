@@ -131,7 +131,7 @@ There is no hardcoded password. The setup page only works while no Super Admin e
 
 | Who | Where | What |
 |---|---|---|
-| Admin | Employees | Add employees (name, email, password), optionally email them their login details, give them roles, reset passwords, deactivate leavers |
+| Admin | Employees | Add employees (name, email, password), optionally email them their login details, give them roles, reset passwords, deactivate leavers, or delete them permanently (Admin only) |
 | Admin | Roles & permissions | Create custom roles (Driver, Office Boy, IT Support, …), tick their permissions by module, optionally limit inventory / asset permissions to some categories; see a roles × permissions overview. Anyone given *Roles → Create and edit* can do the same, but only within their own access |
 | Admin | Inventory items | Add items (code generated per category), Stock In / Stock Out (with reason), archive items, view per-item history |
 | Admin | Inventory categories | Housekeeping, Stationery, Pantry or any other category; roles can be limited to some of them |
@@ -149,7 +149,7 @@ There is no hardcoded password. The setup page only works while no Super Admin e
 | Anyone with *Approve* | Booking requests, Room availability, Booking history | Approve / reject, move to another room or reschedule, week calendar per room, block time, every decision recorded |
 | Super Admin | Communication settings | SMTP and WhatsApp Business API credentials per brand (optionally per location), test connection, send test email / message, recent delivery log |
 | Super Admin | Global settings | Brands, locations and offices (create, edit, activate / deactivate); Admin assignments with history |
-| Super Admin | Admin management | Edit Admin accounts, reset passwords, deactivate (also unassigns), re-activate |
+| Super Admin | Admin management | Edit Admin accounts, reset passwords, deactivate (also unassigns), re-activate, or delete permanently |
 | Super Admin | Reports, Audit logs | Every report across all offices (or one office), CSV export; filterable log of important changes |
 | Admin | Reports | Reports for their office, with date filters, search and CSV export |
 

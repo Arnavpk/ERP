@@ -13,6 +13,7 @@ export default {
     const page = pageFromParams(sp);
     const where = {
       systemRole: "ADMIN",
+      deletedAt: null,
       ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { email: { contains: q, mode: "insensitive" } }] } : {}),
       ...(status ? { isActive: status === "active" } : {}),
       ...(assigned === "yes" ? { adminAssignments: { some: { isActive: true } } } : assigned === "no" ? { adminAssignments: { none: { isActive: true } } } : {}),
@@ -48,6 +49,7 @@ export default {
     const status = param(sp, "status");
     const page = pageFromParams(sp);
     const where = {
+      deletedAt: null,
       ...(officeId ? { officeId } : brandId ? { office: { location: { brandId } } } : {}),
       ...(kind ? { systemRole: kind } : {}),
       ...(status ? { isActive: status === "active" } : {}),

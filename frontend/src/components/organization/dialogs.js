@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Building, KeyRound, Loader2, MapPin, MoreHorizontal, Pencil, Plus, Power, Tags, UserMinus, UserPlus } from "lucide-react";
+import { Building, KeyRound, Loader2, MapPin, MoreHorizontal, Pencil, Plus, Power, Tags, Trash2, UserMinus, UserPlus } from "lucide-react";
 import { createBrandAction, createLocationAction, createOfficeAction, setBrandActiveAction, setLocationActiveAction, setOfficeActiveAction, updateBrandAction, updateLocationAction, updateOfficeAction } from "@/actions/organization";
-import { endAdminAssignmentAction, resetAdminPasswordAction, setAdminActiveAction, updateAdminAction } from "@/actions/admins";
+import { deleteAdminAction, endAdminAssignmentAction, resetAdminPasswordAction, setAdminActiveAction, updateAdminAction } from "@/actions/admins";
 import { useServerAction } from "@/components/common/use-action";
 import { FormDialog, RowMenu, useToggle } from "@/components/common/form-dialog";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -329,6 +329,7 @@ export function AdminRowActions({ admin }) {
   const [dialog, setDialog] = useState(null);
   const set = (name) => (o) => setDialog(o ? name : null);
   const t = useToggle(setAdminActiveAction, admin.id);
+  const remove = useServerAction(deleteAdminAction, { onSuccess: () => setDialog(null) });
   return (
     <>
       <RowMenu label={admin.name}>
@@ -355,6 +356,9 @@ export function AdminRowActions({ admin }) {
             <Power /> Re-activate
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem variant="destructive" onSelect={() => setDialog("delete")}>
+          <Trash2 /> Delete
+        </DropdownMenuItem>
       </RowMenu>
       <FormDialog open={dialog === "edit"} onOpenChange={set("edit")} title={`Edit ${admin.name}`} action={updateAdminAction.bind(null, admin.id)}>
         {(errors) => (
@@ -387,6 +391,16 @@ export function AdminRowActions({ admin }) {
         destructive
         pending={t.toggle.pending}
         onConfirm={t.deactivate}
+      />
+      <ConfirmDialog
+        open={dialog === "delete"}
+        onOpenChange={set("delete")}
+        title={`Delete ${admin.name}?`}
+        description={`This can't be undone. Their login and contact details are erased.${admin.officeName ? ` ${admin.officeName} is left without an Admin until you assign a new one.` : ""} Past records stay under their name.`}
+        confirmLabel="Delete"
+        destructive
+        pending={remove.pending}
+        onConfirm={() => remove.run(admin.id)}
       />
     </>
   );

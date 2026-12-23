@@ -18,3 +18,7 @@ export async function resetEmployeePasswordAction(...args) {
 export async function setEmployeeActiveAction(...args) {
   return runAction("employees", "setEmployeeActiveAction", args);
 }
+
+export async function deleteEmployeeAction(...args) {
+  return runAction("employees", "deleteEmployeeAction", args);
+}

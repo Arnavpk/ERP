@@ -56,6 +56,14 @@ test("everyone except a Super Admin must belong to an office", async () => {
   await prisma.user.create({ data: { email: "super@example.test", name: "Super", passwordHash: "x", systemRole: "SUPER_ADMIN" } });
 });
 
+test("only a deleted account may have no email, and it can't be active", async () => {
+  const u = await prisma.user.create({ data: { email: "leaver@example.test", name: "Leaver", passwordHash: "x", officeId: o1.id } });
+  await assert.rejects(prisma.user.update({ where: { id: u.id }, data: { email: null } }));
+  await assert.rejects(prisma.user.update({ where: { id: u.id }, data: { deletedAt: new Date() } }));
+  await prisma.user.update({ where: { id: u.id }, data: { deletedAt: new Date(), isActive: false, email: null } });
+  await prisma.user.create({ data: { email: "leaver@example.test", name: "New", passwordHash: "x", officeId: o1.id } });
+});
+
 const booking = (over = {}) => ({
   officeId: o1.id, roomId: room1.id, userId: emp.id, title: "Meet", date: new Date("2027-01-05"), startMinute: 600, endMinute: 660, status: "APPROVED", ...over,
 });

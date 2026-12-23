@@ -272,6 +272,48 @@ try {
   r = await call(adminC, "deleteRoleAction", driverRole.id);
   check("an unused role can be deleted", r.ok, r.error);
 
+  // ── Deleting people: the login goes, the history stays ──
+  const leaverEmail = `smoke-leaver-${stamp}@example.test`;
+  const leaver = await prisma.user.create({ data: { officeId, name: "Smoke Leaver", email: leaverEmail, phone: "9999999999", passwordHash: "x", profile: { create: { employeeCode: `SL${stamp}`.toUpperCase() } }, customRoles: { create: [{ roleId: hrRole.id }] } } });
+  const leaverC = await cookieFor(leaver);
+  await prisma.meetingRoomBooking.create({ data: { officeId, roomId: room.id, userId: leaver.id, title: `Leaver ${stamp}`, date: new Date(`${date}T00:00:00Z`), startMinute: 1000, endMinute: 1030, status: "PENDING" } });
+  await prisma.inventoryRequest.create({ data: { officeId, requesterId: leaver.id } });
+  const deletePerm = await prisma.permission.findUnique({ where: { key: "employees.deactivate" } });
+  await prisma.rolePermission.create({ data: { roleId: hrRole.id, permissionId: deletePerm.id } });
+  await denied("a custom role that can deactivate still cannot delete", hrC, "deleteEmployeeAction", leaver.id);
+  await denied("Super Admin cannot delete an office's employee", ownerC, "deleteEmployeeAction", leaver.id);
+  await denied("Super Admin cannot delete an employee as if they were an Admin", ownerC, "deleteAdminAction", leaver.id);
+  await denied("admin cannot delete themselves", adminC, "deleteEmployeeAction", admin.id);
+  await denied("admin cannot delete an Admin", adminC, "deleteAdminAction", firstAssignment.userId);
+  const otherOffice = await prisma.office.findFirst({ where: { id: { not: officeId } } });
+  if (otherOffice) {
+    const outsider = await prisma.user.create({ data: { officeId: otherOffice.id, name: "Smoke Outsider", email: `smoke-out-${stamp}@example.test`, passwordHash: "x" } });
+    await denied("admin cannot delete another office's employee", adminC, "deleteEmployeeAction", outsider.id);
+  }
+  const loan = await prisma.assetAssignment.create({ data: { assetId: (await prisma.asset.create({ data: { officeId, categoryId: lapCat.id, name: "Leaver laptop", assetTag: `SML-${stamp}`.toUpperCase() } })).id, userId: leaver.id, assignedById: admin.id, assignedAt: new Date(), conditionAtAssignment: "GOOD" } });
+  await denied("someone who still has an asset cannot be deleted", adminC, "deleteEmployeeAction", leaver.id);
+  await prisma.assetAssignment.update({ where: { id: loan.id }, data: { returnedAt: new Date() } });
+  r = await call(adminC, "deleteEmployeeAction", leaver.id);
+  check("Admin deletes an employee", r.ok, r.error);
+  const gone = await prisma.user.findUnique({ where: { id: leaver.id }, include: { profile: true, customRoles: true, assetAssignments: true, bookings: true, inventoryRequests: true } });
+  check("login and personal details are erased", gone.deletedAt && !gone.isActive && gone.email === null && gone.phone === null && !gone.passwordHash && !gone.profile && !gone.customRoles.length);
+  check("history stays under their name", gone.name === "Smoke Leaver" && gone.assetAssignments.length === 1);
+  check("open requests are withdrawn", gone.bookings[0].status === "CANCELLED" && gone.inventoryRequests[0].status === "CANCELLED");
+  await denied("a deleted person is signed out", leaverC, "createRoleAction", { name: `Ghost ${stamp}`, description: "", permissions: ["employees.view"] });
+  await denied("a deleted person cannot be re-activated", adminC, "setEmployeeActiveAction", leaver.id, true);
+  await denied("a deleted person cannot be deleted again", adminC, "deleteEmployeeAction", leaver.id);
+  r = await call(adminC, "createEmployeeAction", { name: "Smoke Rehire", email: leaverEmail, password: "Password123" });
+  check("the email can be used for a new account", r.ok, r.error);
+
+  const spareOffice = await prisma.office.create({ data: { name: `Smoke delete ${stamp}`, locationId: loc.id } });
+  r = await call(ownerC, "assignAdminAction", { officeId: spareOffice.id, mode: "new", name: "Smoke Old Admin", email: `smoke-old-admin-${stamp}@example.test`, password: "Password123", phone: "", note: "" });
+  const oldAdmin = await prisma.adminAssignment.findFirst({ where: { officeId: spareOffice.id, isActive: true } });
+  check("temporary Admin created", r.ok && !!oldAdmin, r.error);
+  r = await call(ownerC, "deleteAdminAction", oldAdmin.userId);
+  const goneAdmin = await prisma.user.findUnique({ where: { id: oldAdmin.userId }, include: { adminAssignments: true } });
+  check("Super Admin deletes an Admin, which frees the office", r.ok && !!goneAdmin.deletedAt && goneAdmin.adminAssignments.every((a) => !a.isActive), r.error);
+  await denied("a deleted Admin cannot be assigned again", ownerC, "assignAdminAction", { officeId: spareOffice.id, mode: "existing", userId: oldAdmin.userId, note: "" });
+
   // ── Travel Booking is switched off ──
   r = await call(empC, "requestCarAction", { purpose: "x", pickupLocation: "a", dropLocation: "b", date, startTime: "10:00", endTime: "11:00", passengers: 1 });
   check("car booking actions are switched off", !r.ok && /coming soon/i.test(r.error || ""), JSON.stringify(r));

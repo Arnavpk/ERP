@@ -136,6 +136,7 @@ export default async function EmployeesPage({ searchParams }) {
                         canAssignRoles={canAssignRoles}
                         canEdit={canEdit}
                         canDeactivate={canDeactivate}
+                        canDelete={isOfficeAdmin(user)}
                       />
                     ) : null}
                   </TableCell>
