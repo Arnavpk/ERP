@@ -48,6 +48,8 @@ npm run dev            # backend on http://localhost:4000, frontend on http://lo
 # or separately:  npm run dev:backend   /   npm run dev:frontend
 ```
 
+**After pulling new code:** stop the servers, run `npm install` and `npm run db:deploy`, then start them again. `db:deploy` applies new migrations and regenerates the Prisma client; if either is missing, pages fail with "Backend 500 for view …".
+
 Open the app at **http://localhost:3000**. The browser only ever talks to the frontend; the frontend's
 server calls the backend (passing the session cookie along), and `/api/*` requests from the browser
 (notification bell, Excel and CSV downloads) are proxied to the backend by a rewrite in `frontend/next.config.mjs`.
