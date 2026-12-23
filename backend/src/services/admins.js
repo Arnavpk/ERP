@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { parse, protectedAction, UserError } from "../lib/action.js";
 import { adminAccountSchema, assignmentSchema, newAdminSchema, passwordSchema } from "../lib/validation.js";
 import { logActivity, notify } from "../lib/notify.js";
+import { deleteAccount } from "../lib/delete-account.js";
 
 // Admin accounts and Admin Assignment (Super Admin only).
 //
@@ -79,7 +80,7 @@ export const assignAdminAction = protectedAction(async (actor, formData) => {
       await logActivity(tx, { officeId: office.id, userId: actor.id, action: "ADMIN_CREATED", entityType: "User", entityId: admin.id, description: `Admin account created for ${admin.name} (${admin.email})` });
     } else {
       admin = await tx.user.findUnique({ where: { id: data.userId }, include: { adminAssignments: { where: { isActive: true }, include: { office: true } } } });
-      if (!admin || admin.systemRole !== "ADMIN") throw new UserError("Admin not found.");
+      if (!admin || admin.systemRole !== "ADMIN" || admin.deletedAt) throw new UserError("Admin not found.");
       if (!admin.isActive) throw new UserError(`${admin.name}'s account is deactivated. Re-activate it under Admin management first.`);
       if (current?.userId === admin.id) throw new UserError(`${admin.name} is already the Admin of ${office.name}.`);
       if (admin.adminAssignments.length) {
@@ -114,7 +115,7 @@ export const endAdminAssignmentAction = protectedAction(async (actor, assignment
 
 async function findAdmin(id) {
   const admin = await prisma.user.findUnique({ where: { id }, include: { adminAssignments: { where: { isActive: true }, include: { user: true, office: true } } } });
-  if (!admin || admin.systemRole !== "ADMIN") throw new UserError("Admin not found.");
+  if (!admin || admin.systemRole !== "ADMIN" || admin.deletedAt) throw new UserError("Admin not found.");
   return admin;
 }
 
@@ -156,4 +157,17 @@ export const setAdminActiveAction = protectedAction(async (actor, userId, active
       ? `${admin.name} re-activated. Assign them to an office so they can sign in.`
       : `${admin.name} deactivated${admin.adminAssignments.length ? ` and unassigned from ${admin.adminAssignments[0].office.name}` : ""}.`,
   };
+}, SUPER);
+
+/** Permanent. Also ends the Admin's assignment, so the office can get a new Admin. */
+export const deleteAdminAction = protectedAction(async (actor, userId) => {
+  const id = idSchema.parse(userId);
+  const admin = await findAdmin(id);
+  await prisma.$transaction(async (tx) => {
+    for (const a of admin.adminAssignments) await endAssignment(tx, actor, a, "account deleted");
+    await deleteAccount(tx, id);
+    await logActivity(tx, { officeId: admin.officeId, userId: actor.id, action: "ADMIN_DELETED", entityType: "User", entityId: id, description: `Admin ${admin.name} deleted` });
+  });
+  const office = admin.adminAssignments[0]?.office.name;
+  return { message: `${admin.name} has been deleted.${office ? ` ${office} has no Admin now: assign a new one.` : ""}` };
 }, SUPER);

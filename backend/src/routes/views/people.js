@@ -17,6 +17,7 @@ export default {
 
     const where = {
       officeId,
+      deletedAt: null,
       isActive: tab === "active",
       ...(roleFilter ? { customRoles: { some: { roleId: roleFilter } } } : {}),
       ...(q
@@ -37,7 +38,7 @@ export default {
       }),
       prisma.user.count({ where }),
       prisma.user.count({ where: { officeId, isActive: true } }),
-      prisma.user.count({ where: { officeId, isActive: false } }),
+      prisma.user.count({ where: { officeId, isActive: false, deletedAt: null } }),
       prisma.customRole.findMany({ where: { officeId, isActive: true }, select: { id: true, name: true, description: true }, orderBy: { name: "asc" } }),
       can(user, "employees.create") ? configForOffice("smtp", officeId, { locationOnly: true }) : null,
     ]);

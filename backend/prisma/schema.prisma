@@ -6,7 +6,8 @@
 //                exactly one office (AdminAssignment). Users get permissions from custom roles
 //                that their office's Admin creates (CustomRole → RolePermission → Permission).
 // History:       usage, stock movements, assignments, bookings, approvals and audit entries are
-//                never deleted — items, assets, rooms, roles and users are deactivated instead.
+//                never deleted — items, assets, rooms and roles are deactivated instead. Deleting a
+//                user erases their login and personal details and keeps the row (User.deletedAt).
 //
 // Constraints the database enforces on its own (not only the app):
 //   • one active Admin per office, one active office per Admin   (partial unique indexes)
@@ -133,7 +134,8 @@ model User {
   // Null only for SUPER_ADMIN. Admins and users can never change it themselves.
   officeId       Int?
   name           String     @db.VarChar(100)
-  email          String     @unique @db.VarChar(191)
+  // Null only once the account is deleted (CHECK constraint), so the address can be used again.
+  email          String?    @unique @db.VarChar(191)
   passwordHash   String     @db.VarChar(255)
   systemRole     SystemRole @default(USER)
   department     String?    @db.VarChar(100) // moves to UserProfile in Phase 7
@@ -141,6 +143,8 @@ model User {
   isActive       Boolean    @default(true)
   // Incremented on password reset / deactivation / role change to sign the user out everywhere.
   sessionVersion Int        @default(0)
+  // Set when the account is deleted: login and personal details are erased, the row stays for history.
+  deletedAt      DateTime?
   lastLoginAt    DateTime?
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt

@@ -22,3 +22,7 @@ export async function resetAdminPasswordAction(...args) {
 export async function setAdminActiveAction(...args) {
   return runAction("admins", "setAdminActiveAction", args);
 }
+
+export async function deleteAdminAction(...args) {
+  return runAction("admins", "deleteAdminAction", args);
+}

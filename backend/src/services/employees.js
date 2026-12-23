@@ -7,6 +7,7 @@ import { roleShape } from "../lib/roles.js";
 import { employeeSchema, newEmployeeSchema, profileSchema, resetPasswordSchema } from "../lib/validation.js";
 import { isoToDbDate } from "@oms/shared/dates.js";
 import { logActivity, notify } from "../lib/notify.js";
+import { deleteAccount } from "../lib/delete-account.js";
 import { configForOffice, sendEmail } from "../lib/communication.js";
 import { buildLoginEmail } from "../lib/login-email.mjs";
 
@@ -18,7 +19,7 @@ const idSchema = z.coerce.number().int().positive();
  * changed from here, and nobody can change their own account, roles or status here.
  */
 async function getManageable(actor, id) {
-  const user = await prisma.user.findFirst({ where: { id, officeId: actor.officeId } });
+  const user = await prisma.user.findFirst({ where: { id, officeId: actor.officeId, deletedAt: null } });
   if (!user) throw new UserError("Employee not found.");
   if (user.id === actor.id) throw new UserError("You can't change your own account here. Use Account instead.");
   if (user.systemRole !== "USER") throw new UserError("Admin accounts are managed by the Super Admin.");
@@ -207,3 +208,14 @@ export const setEmployeeActiveAction = protectedAction(async (admin, employeeId,
   });
   return { message: isActive ? `${user.name} can sign in again.` : `${user.name} has been deactivated and signed out.` };
 }, { permission: "employees.deactivate" });
+
+/** Permanent, so only the office's Admin can do it: no custom role includes this. */
+export const deleteEmployeeAction = protectedAction(async (admin, employeeId) => {
+  const id = idSchema.parse(employeeId);
+  const user = await getManageable(admin, id);
+  await prisma.$transaction(async (tx) => {
+    await deleteAccount(tx, id);
+    await logActivity(tx, { officeId: admin.officeId, userId: admin.id, action: "EMPLOYEE_DELETED", entityType: "User", entityId: id, description: `Deleted ${user.name}` });
+  });
+  return { message: `${user.name} has been deleted.` };
+}, { access: "OFFICE_ADMIN" });

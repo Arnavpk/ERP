@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { KeyRound, Loader2, MoreHorizontal, Pencil, UserCheck, UserX } from "lucide-react";
-import { createEmployeeAction, resetEmployeePasswordAction, setEmployeeActiveAction, updateEmployeeAction } from "@/actions/employees";
+import { useRouter } from "next/navigation";
+import { KeyRound, Loader2, MoreHorizontal, Pencil, Trash2, UserCheck, UserX } from "lucide-react";
+import { createEmployeeAction, deleteEmployeeAction, resetEmployeePasswordAction, setEmployeeActiveAction, updateEmployeeAction } from "@/actions/employees";
 import { useServerAction } from "@/components/common/use-action";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Button } from "@/components/ui/button";
@@ -173,10 +174,17 @@ function RolePicker({ roles, selected }) {
   );
 }
 
-export function EmployeeRowActions({ employee, roles = [], canAssignRoles = false, canEdit = true, canDeactivate = true }) {
+export function EmployeeRowActions({ employee, roles = [], canAssignRoles = false, canEdit = true, canDeactivate = true, canDelete = false, afterDeleteHref }) {
   const [dialog, setDialog] = useState(null);
   const reset = useServerAction(resetEmployeePasswordAction.bind(null, employee.id), { onSuccess: () => setDialog(null) });
   const toggle = useServerAction(setEmployeeActiveAction, { onSuccess: () => setDialog(null) });
+  const router = useRouter();
+  const remove = useServerAction(deleteEmployeeAction, {
+    onSuccess: () => {
+      setDialog(null);
+      if (afterDeleteHref) router.push(afterDeleteHref);
+    },
+  });
   const set = (name) => (o) => setDialog(o ? name : null);
 
   return (
@@ -206,6 +214,11 @@ export function EmployeeRowActions({ employee, roles = [], canAssignRoles = fals
           ) : (
             <DropdownMenuItem onSelect={() => toggle.run(employee.id, true)}>
               <UserCheck /> Re-activate
+            </DropdownMenuItem>
+          )}
+          {canDelete && (
+            <DropdownMenuItem variant="destructive" onSelect={() => setDialog("delete")}>
+              <Trash2 /> Delete
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>
@@ -249,6 +262,16 @@ export function EmployeeRowActions({ employee, roles = [], canAssignRoles = fals
         destructive
         pending={toggle.pending}
         onConfirm={() => toggle.run(employee.id, false)}
+      />
+      <ConfirmDialog
+        open={dialog === "delete"}
+        onOpenChange={set("delete")}
+        title={`Delete ${employee.name}?`}
+        description="This can't be undone. Their login, contact details, profile and roles are erased, and open requests are withdrawn. Past usage, asset and booking records stay under their name. To only block sign-in, deactivate them instead."
+        confirmLabel="Delete"
+        destructive
+        pending={remove.pending}
+        onConfirm={() => remove.run(employee.id)}
       />
     </>
   );

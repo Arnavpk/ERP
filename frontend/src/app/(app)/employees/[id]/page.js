@@ -63,6 +63,8 @@ export default async function EmployeePage({ params }) {
               canAssignRoles={isOfficeAdmin(viewer) || can(viewer, "roles.manage")}
               canEdit={can(viewer, "employees.edit")}
               canDeactivate={can(viewer, "employees.deactivate")}
+              canDelete={isOfficeAdmin(viewer)}
+              afterDeleteHref="/employees"
             />
           )
         }

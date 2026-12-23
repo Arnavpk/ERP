@@ -91,7 +91,7 @@ Admin-only regardless of permissions: inventory / asset categories, room configu
 
 ## 4. Data model highlights
 
-- **Soft deletion everywhere history matters**: items, assets, categories, roles, rooms, facilities, brands, locations, offices and users are deactivated, never deleted.
+- **Soft deletion everywhere history matters**: items, assets, categories, roles, rooms, facilities, brands, locations and offices are deactivated, never deleted. Users can be deactivated or deleted: deleting (`lib/delete-account.js`; office Admin for employees, Super Admin for Admins) erases the login and personal details, frees the email and sets `User.deletedAt`, but keeps the row and name because history points at it. Lists of people must filter `deletedAt: null`.
 - **Inventory ledger**: `InventoryItem.quantity` is the balance; every change writes an `InventoryTransaction` (STOCK_IN, STOCK_OUT, USAGE, ISSUE, RETURN, ADJUSTMENT) with the resulting balance, linked to a request line or an import when relevant. A CHECK constraint keeps quantity ≥ 0.
 - **Requests**: `InventoryRequest` → `InventoryRequestItem` (requested / approved / issued / returned).
 - **Excel**: `InventoryImportLog` records every import and export (counts, row errors).
