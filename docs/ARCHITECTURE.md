@@ -115,10 +115,11 @@ Writes that check then change shared state run in a transaction and either lock 
 
 ## 6. Communication delivery
 
-- `configForOffice(kind, officeId)` picks the office's location config, else the brand-wide one.
+- `configForOffice(kind, officeId)` picks the office's location config, else the brand-wide one; `{ locationOnly: true }` skips the brand-wide one.
 - Secrets are decrypted only inside `lib/communication.js` at send time. Pages receive `hasPassword` / `hasKey` booleans, never values.
 - WhatsApp request bodies: Meta Cloud API format for provider `meta` (`{phoneNumberId}` is filled into the URL); a common JSON shape (`to`, `from`, `type`, `message`, `text.body`) for the others. If an aggregator needs a different body, add a branch in `buildWhatsAppRequest` (unit-tested in `tests/whatsapp-api.test.mjs`).
-- Today the settings are used for **test sends**. In-app notifications (`lib/notify.js`) don't send email or WhatsApp yet; wiring chosen events to `sendEmail` / `sendWhatsApp` (outside the database transaction, logged in `NotificationLog`) is the next step. Meta only delivers free text inside the 24-hour customer window, so event messages there will need approved templates.
+- `createEmployeeAction` can email login details (`lib/login-email.mjs`) through the location's own SMTP account, after the transaction commits. The password is never written to `NotificationLog`.
+- Everything else uses the settings only for **test sends**. In-app notifications (`lib/notify.js`) don't send email or WhatsApp yet; wiring chosen events to `sendEmail` / `sendWhatsApp` (outside the database transaction, logged in `NotificationLog`) is the next step. Meta only delivers free text inside the 24-hour customer window, so event messages there will need approved templates.
 
 ## 7. Adding a module
 

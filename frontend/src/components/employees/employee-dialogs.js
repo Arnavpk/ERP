@@ -35,7 +35,7 @@ function PasswordField({ error, label = "Password" }) {
   );
 }
 
-export function EmployeeFormDialog({ employee, roles = [], canAssignRoles = false, trigger, open: controlledOpen, onOpenChange }) {
+export function EmployeeFormDialog({ employee, roles = [], canAssignRoles = false, canEmailLogin = false, trigger, open: controlledOpen, onOpenChange }) {
   const [innerOpen, setInnerOpen] = useState(false);
   const open = controlledOpen ?? innerOpen;
   const setOpen = onOpenChange ?? setInnerOpen;
@@ -82,6 +82,7 @@ export function EmployeeFormDialog({ employee, roles = [], canAssignRoles = fals
           <ProfileFields profile={employee?.profile} errors={fieldErrors} />
           {canAssignRoles && <RolePicker roles={roles} selected={employee?.roleIds || []} />}
           {!editing && <PasswordField error={fieldErrors.password} />}
+          {!editing && <LoginEmailChoice available={canEmailLogin} />}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancel
@@ -94,6 +95,21 @@ export function EmployeeFormDialog({ employee, roles = [], canAssignRoles = fals
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Send the login details by email or not. Only possible when the location has its own SMTP account. */
+function LoginEmailChoice({ available }) {
+  return (
+    <label className={`flex items-start gap-2 rounded-lg border p-3 text-sm ${available ? "" : "text-muted-foreground"}`}>
+      <input type="checkbox" name="sendLoginEmail" value="1" defaultChecked={available} disabled={!available} className="mt-0.5 size-4 accent-zinc-900" />
+      <span>
+        <span className="font-medium">Email login details to the employee</span>
+        <span className="block text-xs text-muted-foreground">
+          {available ? "Sends their login email and password. Untick to share them yourself." : "Not available: no SMTP account is set up for this location. Share the login details yourself."}
+        </span>
+      </span>
+    </label>
   );
 }
 

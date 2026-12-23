@@ -1,6 +1,7 @@
 // Views for employees and custom roles (inside one office).
 import { prisma } from "../../lib/prisma.js";
-import { requirePermission, resolveAccess, serializeAccess } from "../../lib/auth.js";
+import { can, requirePermission, resolveAccess, serializeAccess } from "../../lib/auth.js";
+import { configForOffice } from "../../lib/communication.js";
 import { notFound } from "../../lib/http-errors.js";
 import { loadRoles } from "../../lib/role-queries.js";
 import { param, PAGE_SIZE, pageFromParams } from "@oms/shared/format.js";
@@ -22,7 +23,7 @@ export default {
         ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { email: { contains: q, mode: "insensitive" } }, { department: { contains: q, mode: "insensitive" } }, { profile: { employeeCode: { contains: q, mode: "insensitive" } } }, { profile: { designation: { contains: q, mode: "insensitive" } } }] }
         : {}),
     };
-    const [employees, total, activeCount, inactiveCount, roles] = await Promise.all([
+    const [employees, total, activeCount, inactiveCount, roles, locationSmtp] = await Promise.all([
       prisma.user.findMany({
         where,
         orderBy: [{ systemRole: "asc" }, { name: "asc" }],
@@ -38,8 +39,10 @@ export default {
       prisma.user.count({ where: { officeId, isActive: true } }),
       prisma.user.count({ where: { officeId, isActive: false } }),
       prisma.customRole.findMany({ where: { officeId, isActive: true }, select: { id: true, name: true, description: true }, orderBy: { name: "asc" } }),
+      can(user, "employees.create") ? configForOffice("smtp", officeId, { locationOnly: true }) : null,
     ]);
-    return { page, employees, total, activeCount, inactiveCount, roles };
+    // Only whether login details can be emailed; the SMTP settings themselves stay with the Super Admin.
+    return { page, employees, total, activeCount, inactiveCount, roles, canEmailLogin: !!locationSmtp };
   },
 
   "/employees/:id": async ({ params }) => {

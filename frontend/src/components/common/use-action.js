@@ -19,6 +19,8 @@ export function useServerAction(action, { successMessage, onSuccess } = {}) {
           setFieldErrors({});
           const msg = res.message || (typeof successMessage === "function" ? successMessage(res) : successMessage);
           if (msg) toast.success(msg);
+          // Saved, but something the user must act on didn't happen.
+          if (res.warning) toast.warning(res.warning, { duration: 15000 });
           onSuccess?.(res);
         } else {
           setFieldErrors(res?.fieldErrors || {});

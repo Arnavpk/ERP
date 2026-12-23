@@ -35,7 +35,7 @@ function employeeProps(e) {
 
 export default async function EmployeesPage({ searchParams }) {
   const sp = await searchParams;
-  const { page, employees, total, activeCount, inactiveCount, roles } = await getView("/employees", sp);
+  const { page, employees, total, activeCount, inactiveCount, roles, canEmailLogin } = await getView("/employees", sp);
   const user = await getCurrentUser();
   const tab = param(sp, "tab") === "inactive" ? "inactive" : "active";
   const q = param(sp, "q").trim();
@@ -53,6 +53,7 @@ export default async function EmployeesPage({ searchParams }) {
           can(user, "employees.create") && <EmployeeFormDialog
             roles={roles}
             canAssignRoles={canAssignRoles}
+            canEmailLogin={canEmailLogin}
             trigger={
               <Button>
                 <UserPlus /> Add Employee
